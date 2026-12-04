@@ -89,17 +89,31 @@ func readSKU(book *excelize.File, sheet, cell, raw string) (string, error) {
 	return "", cellError(sheet, cell, "expected a text or numeric SKU")
 }
 
-// readAmount returns a finite, nonnegative Excel number; numeric-looking text is not a numeric cell.
-func readAmount(book *excelize.File, sheet, cell, raw string) (float64, error) {
+const (
+	rejectNegative = false
+	clampNegative  = true
+)
+
+// readAmount reads a finite numeric literal from the given cell's raw value.
+// If clamp is true, it returns zero for negative amounts; otherwise it rejects them.
+func readAmount(book *excelize.File, sheet, cell, raw string, clamp bool) (float64, error) {
 	kind, err := literalType(book, sheet, cell)
 	if err != nil {
 		return 0, err
 	}
 	if kind == excelize.CellTypeNumber || kind == excelize.CellTypeUnset {
 		n, err := strconv.ParseFloat(raw, 64)
-		if err == nil && n >= 0 && !math.IsInf(n, 0) {
-			return n, nil
+		if err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+			if clamp {
+				return max(0, n), nil
+			}
+			if n >= 0 {
+				return n, nil
+			}
 		}
+	}
+	if clamp {
+		return 0, cellError(sheet, cell, "expected a finite number")
 	}
 	return 0, cellError(sheet, cell, "expected a nonnegative number")
 }

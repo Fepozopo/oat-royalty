@@ -95,7 +95,8 @@ func readArtists(path string) ([]string, error) {
 	return artists, nil
 }
 
-// applyReport updates listed sheets in memory and validates that each SKU is assigned only once.
+// applyReport updates the listed artist sheets in book from report, rejecting duplicate SKUs
+// and negative template rates or starting balances.
 func applyReport(book *excelize.File, artists []string, report reportData) error {
 	// GetSheetList returns the workbook's sheet names; require exact names even if Excelize's lookup is case-insensitive.
 	sheets := book.GetSheetList()
@@ -124,11 +125,11 @@ func applyReport(book *excelize.File, artists []string, report reportData) error
 				return cellError(sheet, cell, "duplicate royalty SKU %q (first listed at %s)", sku, first)
 			}
 			seen[sku] = fmt.Sprintf("%q!%s", sheet, cell)
-			balance, err := readAmount(book, sheet, "G"+suffix, valueAt(raw, royaltyBalanceSlot))
+			balance, err := readAmount(book, sheet, "G"+suffix, valueAt(raw, royaltyBalanceSlot), rejectNegative)
 			if err != nil {
 				return err
 			}
-			rate, err := readAmount(book, sheet, "D"+suffix, valueAt(raw, royaltyRateSlot))
+			rate, err := readAmount(book, sheet, "D"+suffix, valueAt(raw, royaltyRateSlot), rejectNegative)
 			if err != nil {
 				return err
 			}

@@ -28,7 +28,8 @@ type reportData struct {
 	month time.Time
 }
 
-// readSage parses the current Sage export into its period and an order-independent index of unique SKU sales.
+// readSage parses the Sage export at path and returns its period and sales by unique SKU.
+// Negative sales count as zero for royalty calculations.
 func readSage(path string) (reportData, error) {
 	// OpenFile reads the XLSX package once for both the date header and the detail rows.
 	book, err := excelize.OpenFile(path)
@@ -71,7 +72,7 @@ func readSage(path string) (reportData, error) {
 		if _, exists := sales[sku]; exists {
 			return cellError(sageSheet, cell, "duplicate report SKU %q", sku)
 		}
-		amount, err := readAmount(book, sageSheet, "F"+suffix, valueAt(raw, sageSalesSlot))
+		amount, err := readAmount(book, sageSheet, "F"+suffix, valueAt(raw, sageSalesSlot), clampNegative)
 		if err != nil {
 			return err
 		}

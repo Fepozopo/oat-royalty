@@ -166,6 +166,33 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
+// TestGenerateNegativeSageSales checks that a negative report sale earns no royalty and leaves the balance intact.
+func TestGenerateNegativeSageSales(t *testing.T) {
+	const negativeSale = -2.50
+	f := workbookTest(t, "Artist", func(_, report *excelize.File) {
+		setCell(t, report, "Sheet1", "F9", negativeSale)
+	})
+	path, err := f.generate()
+	if err != nil {
+		t.Fatalf("Generate with Sage F9 = %g: %v; want a workbook", negativeSale, err)
+	}
+	// OpenFile reloads the saved workbook to verify the amounts the app actually wrote.
+	book, err := excelize.OpenFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close() // Close releases the reader's resources without modifying the output.
+	for _, check := range []struct{ cell, want string }{
+		{"B5", "1.25"}, {"C5", "0"}, {"E5", "0"}, {"F5", "0"}, {"G5", "1.25"},
+	} {
+		// GetCellValue reads the stored amount rather than its formatted display value.
+		got, err := book.GetCellValue("Artist", check.cell, excelize.Options{RawCellValue: true})
+		if err != nil || got != check.want {
+			t.Errorf("Artist!%s with Sage F9 = %g: got %q, %v; want %q", check.cell, negativeSale, got, err, check.want)
+		}
+	}
+}
+
 // TestGenerateInvalidInputs checks that validation rejects malformed workbooks instead of publishing a result.
 func TestGenerateInvalidInputs(t *testing.T) {
 	for _, tc := range []struct {
@@ -208,11 +235,11 @@ func TestGenerateInvalidInputs(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{"blank matched sales", "Artist", "\"Sheet1\"!F9: expected a nonnegative number", func(t *testing.T, _, r *excelize.File) {
+		{"blank matched sales", "Artist", "\"Sheet1\"!F9: expected a finite number", func(t *testing.T, _, r *excelize.File) {
 			setCell(t, r, "Sheet1", "F9", nil)
 		}},
-		{"negative sales", "Artist", "\"Sheet1\"!F9: expected a nonnegative number", func(t *testing.T, _, r *excelize.File) {
-			setCell(t, r, "Sheet1", "F9", -2)
+		{"negative sales stored as text", "Artist", "\"Sheet1\"!F9: expected a finite number", func(t *testing.T, _, r *excelize.File) {
+			setCell(t, r, "Sheet1", "F9", "-2")
 		}},
 		{"blank balance", "Artist", "\"Artist\"!G5: expected a nonnegative number", func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "Artist", "G5", nil)
