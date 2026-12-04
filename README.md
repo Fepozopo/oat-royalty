@@ -21,39 +21,22 @@ The app never modifies the inputs or replaces a file that already has the output
 
 ## Build and package
 
-Install **Go 1.27.4 or later**. Excelize is the only direct Go dependency; no Excel installation or third-party GUI or dialog library is required to run the app. Build commands are for developers only; users launch the finished app by double-clicking it.
+Install **Go 1.27.4 or later** and GNU Make. Run the [Makefile](Makefile) targets from the repository root in a POSIX shell (for example, MSYS2 on Windows). Builds go in `dist/`. On an Apple silicon Mac with the prerequisites below, `make` builds all three architectures. Excelize is the only direct Go dependency; no Excel installation or third-party GUI or dialog library is required to run the app.
 
 ### macOS arm64
 
-Build on an Apple silicon Mac with Xcode or its command-line tools installed. This bundle targets macOS 13 Ventura or later, per [Go 1.27’s minimum](https://go.dev/doc/go1.27#darwin). Earlier versions have not been tested.
+Build on an Apple silicon Mac with Xcode or its command-line tools installed. The bundle targets macOS 13 Ventura or later, per [Go 1.27’s minimum](https://go.dev/doc/go1.27#darwin).
 
-```sh
-app="dist/Oat Royalty.app"
-mkdir -p "$app/Contents/MacOS"
-cp packaging/macos/Info.plist "$app/Contents/Info.plist"
-CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 \
-  CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=-mmacosx-version-min=13.0 \
-  go build -o "$app/Contents/MacOS/oat-royalty" ./cmd/oat-royalty
-codesign --force --sign - "$app"
-codesign --verify --strict "$app"
-```
-
-Open the `.app` in Finder, not the binary inside the bundle. For packaging, use `ditto -c -k --keepParent "$app" 'dist/Oat Royalty-macos-arm64.zip'`. The ad-hoc signature above is for local use; for downloading on other machines, sign with a Developer ID and notarize before distribution.
+- `make darwin-arm64` builds and ad-hoc signs `dist/Oat Royalty.app`. Open the `.app` in Finder, not the binary inside it.
+- `make package-darwin` also creates `dist/Oat Royalty-darwin-arm64.zip`. The ad-hoc signature is for local use; for downloading on other machines, sign with a Developer ID and notarize before distribution.
 
 ### Windows arm64 and amd64
 
-The standalone executables can be cross-built with no C compiler. Target Windows 11 for distribution; the [Go runtime also supports Windows 10](https://go.dev/wiki/MinimumRequirements#windows), but Windows versions have not been runtime-tested. In PowerShell, from the repository root:
+The standalone executables can be cross-built with no C compiler. Target Windows 11 for distribution; the [Go runtime also supports Windows 10](https://go.dev/wiki/MinimumRequirements#windows), but Windows versions have not been runtime-tested.
 
-```powershell
-New-Item -ItemType Directory -Force dist | Out-Null
-$env:CGO_ENABLED = '0'
-$env:GOOS = 'windows'
-foreach ($arch in 'arm64', 'amd64') {
-    $env:GOARCH = $arch
-    go build -ldflags=-H=windowsgui -o "dist/Oat Royalty-$arch.exe" ./cmd/oat-royalty
-    if ($LASTEXITCODE -ne 0) { throw "Build failed for $arch" }
-}
-```
+- `make windows-arm64` builds `dist/Oat Royalty-arm64.exe`.
+- `make windows-amd64` builds `dist/Oat Royalty-amd64.exe`.
+- `make windows` builds both.
 
 Distribute the correct `.exe` as-is or in a ZIP. `-H=windowsgui` sets the PE GUI subsystem; during use, the executable calls Windows dialogs directly, not PowerShell or Command Prompt. Unsigned downloads may trigger Windows SmartScreen.
 
