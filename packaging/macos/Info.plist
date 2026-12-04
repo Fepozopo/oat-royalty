@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Describes the Finder-launchable AppKit bundle and the Go executable it starts. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>oat-royalty</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.github.fepozopo.oat-royalty</string>
+    <key>CFBundleName</key>
+    <string>Oat Royalty</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+</dict>
+</plist>
