@@ -12,11 +12,13 @@ import (
 )
 
 const (
-	sageSheet          = "Sheet1"
-	sagePeriodCell     = "B4"
-	firstSageDetailRow = 9 // The report's first eight rows contain the title and column headings.
-	sageSKUSlot        = 2 // Column C, zero-based in the row returned by Excelize.
-	sageSalesSlot      = 5 // Column F, zero-based in the row returned by Excelize.
+	sageSheet        = "Sheet1"
+	sagePeriodCell   = "B1"
+	firstSageBodyRow = 3 // Only the title and column headings precede the grouped body.
+	sageArtistSlot   = 0 // Column A, zero-based in the row returned by Excelize.
+	sageSKUSlot      = 1 // Column B; the column headings omit the SKU field.
+	sageQuantitySlot = 2 // Column C.
+	sageSalesSlot    = 3 // Column D contains net sales, not the royalty amount in F.
 )
 
 var invoicePeriod = regexp.MustCompile(`^Invoices\s+Dated\s+([0-9]{1,2}/[0-9]{1,2}/[0-9]{4})\s+to\s+([0-9]{1,2}/[0-9]{1,2}/[0-9]{4})$`)
@@ -28,8 +30,8 @@ type reportData struct {
 	month time.Time
 }
 
-// readSage parses the Sage export at path and returns its period and sales by unique SKU.
-// Negative sales count as zero for royalty calculations.
+// readSage parses the custom Sage export at path and returns its period and net sales by unique SKU.
+// It excludes group headings, totals, and the footer. Negative sales count as zero.
 func readSage(path string) (reportData, error) {
 	// OpenFile reads the XLSX package once for both the date header and the detail rows.
 	book, err := excelize.OpenFile(path)
@@ -58,13 +60,17 @@ func readSage(path string) (reportData, error) {
 		return reportData{}, cellError(sageSheet, sagePeriodCell, "%w", err)
 	}
 	sales := make(map[string]float64)
-	err = visitRows(book, sageSheet, firstSageDetailRow, func(row int, raw []string) error {
-		if len(raw) <= sageSKUSlot {
+	err = visitRows(book, sageSheet, firstSageBodyRow, func(row int, raw []string) error {
+		// Group headings, the grand total, and the print footer stop before column C.
+		if len(raw) <= sageQuantitySlot {
 			return nil
 		}
-		// Inspect the physical SKU cell: subtotal labels merged across C are not SKU values.
+		// Artist subtotals put amounts in B:C. Check the label so a detail row missing D:F still fails sales validation.
+		if len(raw) <= sageSalesSlot && strings.HasSuffix(raw[sageArtistSlot], " Totals:") {
+			return nil
+		}
 		suffix := strconv.Itoa(row)
-		cell := "C" + suffix
+		cell := "B" + suffix
 		sku, err := readSKU(book, sageSheet, cell, raw[sageSKUSlot])
 		if err != nil || sku == "" {
 			return err
@@ -72,7 +78,7 @@ func readSage(path string) (reportData, error) {
 		if _, exists := sales[sku]; exists {
 			return cellError(sageSheet, cell, "duplicate report SKU %q", sku)
 		}
-		amount, err := readAmount(book, sageSheet, "F"+suffix, valueAt(raw, sageSalesSlot), clampNegative)
+		amount, err := readAmount(book, sageSheet, "D"+suffix, valueAt(raw, sageSalesSlot), clampNegative)
 		if err != nil {
 			return err
 		}

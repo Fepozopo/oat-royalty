@@ -49,9 +49,13 @@ func workbookTest(t *testing.T, roster string, customize func(template, report *
 	setCell(t, template, "Artist", "A5", 42)
 	setCell(t, template, "Artist", "D5", 10)
 	setCell(t, template, "Artist", "G5", 1.25)
-	setCell(t, report, "Sheet1", "B4", invoiceLabel)
-	setCell(t, report, "Sheet1", "C9", " 42 ")
-	setCell(t, report, "Sheet1", "F9", 17.25)
+	setCell(t, report, "Sheet1", "B1", invoiceLabel)
+	// SetSheetRow writes the export's headings, which omit the SKU and don't align with B:F below.
+	if err := report.SetSheetRow("Sheet1", "A2", &[]any{"Artist", "QuantityShipped", "Net Sales Amount", "Royalty Perc", "Royalty Amount"}); err != nil {
+		t.Fatal(err)
+	}
+	setCell(t, report, "Sheet1", "A3", "Artist")
+	setSageDetail(t, report, "4", " 42 ", 17.25)
 	if customize != nil {
 		customize(template, report)
 	}
@@ -74,23 +78,29 @@ func setCell(t *testing.T, book *excelize.File, sheet, addr string, value any) {
 	}
 }
 
-// TestGenerate applies the monthly report by SKU, ignoring report order, and checks the stored royalty amounts.
+// setSageDetail writes a custom export detail row at row, with the given SKU and net sales.
+func setSageDetail(t *testing.T, report *excelize.File, row string, sku any, sales float64) {
+	t.Helper()
+	// SetSheetRow fills A:F in order; quantity and Sage's royalty figures differ from net sales.
+	if err := report.SetSheetRow("Sheet1", "A"+row, &[]any{"Artist", sku, 3, sales, 6, 1.5}); err != nil {
+		t.Fatalf("set Sage detail row %s for SKU %v and sales %g: %v", row, sku, sales, err)
+	}
+}
+
+// TestGenerate matches net sales by SKU regardless of order and ignores non-detail rows in the custom export.
 func TestGenerate(t *testing.T) {
 	f := workbookTest(t, "\ufeffArtist\r\n\r\n \t\r\n", func(template, report *excelize.File) {
 		// Give the earlier royalty row a later report match to catch any report cursor.
-		setCell(t, report, "Sheet1", "C9", "001")
-		setCell(t, report, "Sheet1", "F9", 20)
-		setCell(t, report, "Sheet1", "C10", "42")
-		setCell(t, report, "Sheet1", "F10", 17.25)
-		// Keep the last report row meaningful without counting a header as a second match.
-		setCell(t, report, "Sheet1", "C8", "42")
-		setCell(t, report, "Sheet1", "F8", "not sales")
-		// MergeCell mirrors the Sage subtotal layout: C is covered but its stored value is empty.
-		setCell(t, report, "Sheet1", "B11", "Subtotal")
-		setCell(t, report, "Sheet1", "F11", 37.25)
-		if err := report.MergeCell("Sheet1", "B11", "E11"); err != nil {
-			t.Fatal(err)
-		}
+		setSageDetail(t, report, "4", "001", 20)
+		setSageDetail(t, report, "5", " 42 ", 17.25)
+		// A subtotal in B can look like a duplicate of a numeric SKU.
+		setCell(t, report, "Sheet1", "A6", "Artist Totals:")
+		setCell(t, report, "Sheet1", "B6", 42)
+		setCell(t, report, "Sheet1", "C6", 2.235)
+		setCell(t, report, "Sheet1", "A7", 42)
+		setCell(t, report, "Sheet1", "B7", 2.235)
+		setCell(t, report, "Sheet1", "A8", "Print Date:  3/1/2024")
+		setCell(t, report, "Sheet1", "B8", "Page No: 1")
 		setCell(t, template, "Artist", "C6", 999) // A blank SKU row must remain untouched.
 		for _, row := range []struct {
 			number  string
@@ -170,11 +180,11 @@ func TestGenerate(t *testing.T) {
 func TestGenerateNegativeSageSales(t *testing.T) {
 	const negativeSale = -2.50
 	f := workbookTest(t, "Artist", func(_, report *excelize.File) {
-		setCell(t, report, "Sheet1", "F9", negativeSale)
+		setCell(t, report, "Sheet1", "D4", negativeSale)
 	})
 	path, err := f.generate()
 	if err != nil {
-		t.Fatalf("Generate with Sage F9 = %g: %v; want a workbook", negativeSale, err)
+		t.Fatalf("Generate with Sage D4 = %g: %v; want a workbook", negativeSale, err)
 	}
 	// OpenFile reloads the saved workbook to verify the amounts the app actually wrote.
 	book, err := excelize.OpenFile(path)
@@ -188,7 +198,7 @@ func TestGenerateNegativeSageSales(t *testing.T) {
 		// GetCellValue reads the stored amount rather than its formatted display value.
 		got, err := book.GetCellValue("Artist", check.cell, excelize.Options{RawCellValue: true})
 		if err != nil || got != check.want {
-			t.Errorf("Artist!%s with Sage F9 = %g: got %q, %v; want %q", check.cell, negativeSale, got, err, check.want)
+			t.Errorf("Artist!%s with Sage D4 = %g: got %q, %v; want %q", check.cell, negativeSale, got, err, check.want)
 		}
 	}
 }
@@ -208,18 +218,21 @@ func TestGenerateInvalidInputs(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{"invalid report date", "Artist", "\"Sheet1\"!B4: invoice dates", func(t *testing.T, _, r *excelize.File) {
-			setCell(t, r, "Sheet1", "B4", "Invoices Dated 2/1/2023 to 2/29/2023")
+		{"old Sage date location", "Artist", "\"Sheet1\"!B1: expected a text invoice period", func(t *testing.T, _, r *excelize.File) {
+			setCell(t, r, "Sheet1", "B1", nil)
+			setCell(t, r, "Sheet1", "B4", invoiceLabel)
 		}},
-		{"partial report period", "Artist", "\"Sheet1\"!B4: invoice dates", func(t *testing.T, _, r *excelize.File) {
-			setCell(t, r, "Sheet1", "B4", "Invoices Dated 2/2/2024 to 2/29/2024")
+		{"invalid report date", "Artist", "\"Sheet1\"!B1: invoice dates", func(t *testing.T, _, r *excelize.File) {
+			setCell(t, r, "Sheet1", "B1", "Invoices Dated 2/1/2023 to 2/29/2023")
 		}},
-		{"cross-month report period", "Artist", "\"Sheet1\"!B4: invoice dates", func(t *testing.T, _, r *excelize.File) {
-			setCell(t, r, "Sheet1", "B4", "Invoices Dated 2/1/2024 to 3/1/2024")
+		{"partial report period", "Artist", "\"Sheet1\"!B1: invoice dates", func(t *testing.T, _, r *excelize.File) {
+			setCell(t, r, "Sheet1", "B1", "Invoices Dated 2/2/2024 to 2/29/2024")
 		}},
-		{"duplicate report SKU", "Artist", "\"Sheet1\"!C10: duplicate report SKU", func(t *testing.T, _, r *excelize.File) {
-			setCell(t, r, "Sheet1", "C10", 42)
-			setCell(t, r, "Sheet1", "F10", 1)
+		{"cross-month report period", "Artist", "\"Sheet1\"!B1: invoice dates", func(t *testing.T, _, r *excelize.File) {
+			setCell(t, r, "Sheet1", "B1", "Invoices Dated 2/1/2024 to 3/1/2024")
+		}},
+		{"duplicate report SKU", "Artist", "\"Sheet1\"!B5: duplicate report SKU", func(t *testing.T, _, r *excelize.File) {
+			setSageDetail(t, r, "5", 42, 1)
 		}},
 		{"duplicate SKU on one artist sheet", "Artist", "\"Artist\"!A6: duplicate royalty SKU", func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "Artist", "A6", "42")
@@ -235,11 +248,13 @@ func TestGenerateInvalidInputs(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{"blank matched sales", "Artist", "\"Sheet1\"!F9: expected a finite number", func(t *testing.T, _, r *excelize.File) {
-			setCell(t, r, "Sheet1", "F9", nil)
+		{"truncated detail row", "Artist", "\"Sheet1\"!D4: expected a finite number", func(t *testing.T, _, r *excelize.File) {
+			for _, cell := range []string{"D4", "E4", "F4"} {
+				setCell(t, r, "Sheet1", cell, nil)
+			}
 		}},
-		{"negative sales stored as text", "Artist", "\"Sheet1\"!F9: expected a finite number", func(t *testing.T, _, r *excelize.File) {
-			setCell(t, r, "Sheet1", "F9", "-2")
+		{"negative sales stored as text", "Artist", "\"Sheet1\"!D4: expected a finite number", func(t *testing.T, _, r *excelize.File) {
+			setCell(t, r, "Sheet1", "D4", "-2")
 		}},
 		{"blank balance", "Artist", "\"Artist\"!G5: expected a nonnegative number", func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "Artist", "G5", nil)
@@ -258,9 +273,10 @@ func TestGenerateInvalidInputs(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{"formula SKU without cached result", "Artist", "\"Sheet1\"!C9: expected a literal value", func(t *testing.T, _, r *excelize.File) {
-			setCell(t, r, "Sheet1", "C9", nil)
-			if err := r.SetCellFormula("Sheet1", "C9", "=40+2"); err != nil {
+		{"formula SKU without cached result", "Artist", "\"Sheet1\"!B4: expected a literal value", func(t *testing.T, _, r *excelize.File) {
+			setCell(t, r, "Sheet1", "B4", nil)
+			// SetCellFormula supplies an expression without a cached value to exercise literal SKU validation.
+			if err := r.SetCellFormula("Sheet1", "B4", "=40+2"); err != nil {
 				t.Fatal(err)
 			}
 		}},
