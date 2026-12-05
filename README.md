@@ -1,6 +1,6 @@
 # Oat Royalty
 
-A double-click desktop app that updates a royalty workbook from a monthly Sage 100 report or combines three monthly royalty workbooks into a quarterly report. It uses a Gio window and native file pickers; it does not start a terminal or a shell.
+A desktop app that updates a royalty workbook from a monthly Sage 100 report or combines three monthly royalty workbooks into a quarterly report. It uses a Gio window and native file pickers.
 
 ## Run it
 
