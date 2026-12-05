@@ -21,8 +21,9 @@ type taskResult[T any] struct {
 	err   error
 }
 
-// Run opens the report chooser, prompts for an installable update if found,
-// and returns any window error. Call it in a goroutine while app.Main runs on the main thread.
+// Run handles navigation between the report chooser and forms, prompts for an installable
+// update if found, and returns any window error. Call it in a goroutine while app.Main runs
+// on the main thread.
 func Run() error {
 	// Set Gio's title and dimensions before the first event creates the native window.
 	window := new(app.Window)
@@ -97,7 +98,7 @@ func Run() error {
 			var work func() (string, error)
 			switch {
 			case pending != nil || updates.release != nil:
-				// No report actions can start while work is pending or the modal is open.
+				// Keep the current screen in place while work is pending or the modal is open.
 			case form == nil:
 				switch {
 				case monthlyButton.Clicked(gtx):
@@ -107,6 +108,8 @@ func Run() error {
 					mode = quarterly
 					form = newForm(mode)
 				}
+			case form.back.Clicked(gtx):
+				form = nil
 			default:
 				form.readEdits(gtx)
 				if picking = form.browseClick(gtx, canBrowse); picking != nil {

@@ -35,39 +35,64 @@ func TestGenerateReportButton(t *testing.T) {
 			for i, path := range tc.paths {
 				form.fields[i].path.SetText(path)
 			}
-			var ops op.Ops
-			var router input.Router
-			gtx := layout.Context{
-				Ops:         &ops,
-				Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
-				Source:      router.Source(),
-				Constraints: layout.Exact(image.Pt(680, 500)),
-			}
-			form.layout(gtx, material.NewTheme(), tc.busy, true)
-			// Gio keeps the visible label in the semantic tree but omits the interactive button when disabled.
-			router.Frame(&ops)
-			nodes := router.AppendSemantics(nil)
 			action := "Generate Report"
 			if tc.mode == quarterly {
 				action = "Generate Quarterly"
 			}
-			for _, label := range nodes {
-				if label.Desc.Label != action {
-					continue
-				}
-				active := false
-				for _, parent := range nodes {
-					if parent.ID == label.ParentID {
-						active = parent.Desc.Class == semantic.Button && parent.Desc.Gestures&input.ClickGesture != 0 && !parent.Desc.Disabled
-						break
-					}
-				}
-				if want := !tc.disabled; active != want {
-					t.Errorf("for paths %q and busy=%t, %q active=%t; want %t", tc.paths, tc.busy, action, active, want)
-				}
-				return
-			}
-			t.Fatalf("for paths %q and busy=%t, %q is missing; want a visible button", tc.paths, tc.busy, action)
+			assertReportButton(t, form, tc.busy, action, !tc.disabled)
 		})
 	}
+}
+
+// TestBackToReportsButton verifies navigation is visible on both forms and interactive only when idle.
+func TestBackToReportsButton(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode reportMode
+		busy bool
+	}{
+		{name: "monthly idle"},
+		{name: "monthly busy", busy: true},
+		{name: "quarterly idle", mode: quarterly},
+		{name: "quarterly busy", mode: quarterly, busy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertReportButton(t, newForm(tc.mode), tc.busy, "Back to reports", !tc.busy)
+		})
+	}
+}
+
+// assertReportButton checks that the named button is visible and matches the expected interactive state.
+// busy renders the form as if work or an update prompt were blocking input.
+func assertReportButton(t *testing.T, form *royaltyForm, busy bool, name string, wantActive bool) {
+	t.Helper()
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Source:      router.Source(),
+		Constraints: layout.Exact(image.Pt(680, 500)),
+	}
+	form.layout(gtx, material.NewTheme(), busy, true)
+	// Gio keeps the visible label in the semantic tree but omits the interactive button when disabled.
+	router.Frame(&ops)
+	nodes := router.AppendSemantics(nil)
+	for _, label := range nodes {
+		if label.Desc.Label != name {
+			continue
+		}
+		active := false
+		for _, parent := range nodes {
+			if parent.ID == label.ParentID {
+				active = parent.Desc.Class == semantic.Button && parent.Desc.Gestures&input.ClickGesture != 0 && !parent.Desc.Disabled
+				break
+			}
+		}
+		if active != wantActive {
+			t.Errorf("for paths %q and busy=%t, %q active=%t; want %t", form.inputs(), busy, name, active, wantActive)
+		}
+		return
+	}
+	t.Fatalf("for paths %q and busy=%t, %q is missing; want a visible button", form.inputs(), busy, name)
 }

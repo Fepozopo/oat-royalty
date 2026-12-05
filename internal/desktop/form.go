@@ -73,9 +73,10 @@ func (f *fileField) layout(gtx layout.Context, theme *material.Theme, canBrowse 
 	})
 }
 
-// royaltyForm holds one report screen's labels, file widgets, and selectable status text.
+// royaltyForm holds one report screen's controls, file fields, and selectable status text.
 type royaltyForm struct {
 	fields     [inputCount]fileField
+	back       widget.Clickable
 	generate   widget.Clickable
 	list       layout.List
 	heading    string
@@ -143,39 +144,57 @@ func (f *royaltyForm) browseClick(gtx layout.Context, canBrowse bool) *fileField
 	return nil
 }
 
-// layout renders the scrollable form and returns its dimensions. busy prevents edits during a picker or generation job.
+// layout draws the Back button above the scrollable form and returns the screen dimensions.
+// busy disables navigation and editing; canBrowse allows native file pickers when idle.
 func (f *royaltyForm) layout(gtx layout.Context, theme *material.Theme, busy, canBrowse bool) layout.Dimensions {
 	// Fill the full viewport so Gio's default surface color doesn't compete with the theme's text colors.
 	paint.Fill(gtx.Ops, theme.Bg)
 	return layout.UniformInset(24).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		const (
-			heading    = 0
-			firstField = 1
-			action     = firstField + inputCount
-			status     = action + 1
-		)
-		return f.list.Layout(gtx, status+1, func(gtx layout.Context, row int) layout.Dimensions {
-			switch row {
-			case heading:
-				return layout.Inset{Bottom: 16}.Layout(gtx, material.H5(theme, f.heading).Layout)
-			case action:
-				if busy || !f.inputs().ready() {
-					gtx = gtx.Disabled()
-				}
-				return layout.W.Layout(gtx, material.Button(theme, &f.generate, f.action).Layout)
-			case status:
-				if f.status == "" {
-					return layout.Dimensions{}
-				}
-				label := material.Body2(theme, f.status)
-				label.State = &f.statusText // Let users copy the output path or error without changing it.
-				return layout.Inset{Top: 12}.Layout(gtx, label.Layout)
-			default:
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			// Keep navigation visible even when the fields or report status are scrolled.
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if busy {
 					gtx = gtx.Disabled()
 				}
-				return f.fields[row-firstField].layout(gtx, theme, canBrowse)
+				return layout.Inset{Bottom: 12}.Layout(gtx, material.Button(theme, &f.back, "Back to reports").Layout)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return f.layoutFields(gtx, theme, busy, canBrowse)
+			}),
+		)
+	})
+}
+
+// layoutFields draws the scrollable heading, file fields, generate action, and status, returning their dimensions.
+// busy disables editing and generation; canBrowse allows native file pickers when idle.
+func (f *royaltyForm) layoutFields(gtx layout.Context, theme *material.Theme, busy, canBrowse bool) layout.Dimensions {
+	const (
+		heading    = 0
+		firstField = 1
+		action     = firstField + inputCount
+		status     = action + 1
+	)
+	return f.list.Layout(gtx, status+1, func(gtx layout.Context, row int) layout.Dimensions {
+		switch row {
+		case heading:
+			return layout.Inset{Bottom: 16}.Layout(gtx, material.H5(theme, f.heading).Layout)
+		case action:
+			if busy || !f.inputs().ready() {
+				gtx = gtx.Disabled()
 			}
-		})
+			return layout.W.Layout(gtx, material.Button(theme, &f.generate, f.action).Layout)
+		case status:
+			if f.status == "" {
+				return layout.Dimensions{}
+			}
+			label := material.Body2(theme, f.status)
+			label.State = &f.statusText // Let users copy the output path or error without changing it.
+			return layout.Inset{Top: 12}.Layout(gtx, label.Layout)
+		default:
+			if busy {
+				gtx = gtx.Disabled()
+			}
+			return f.fields[row-firstField].layout(gtx, theme, canBrowse)
+		}
 	})
 }

@@ -9,6 +9,8 @@ Double-click **oat_royalty.app** on Apple silicon or the `.exe` for your Windows
 - **Generate monthly royalty:** Enter or browse for the UTF-8 artist text file (`.txt`), the previous royalty report (`.xlsx`), and the current Sage report (`.xlsx`). Click **Generate Report**. The report is saved beside the previous royalty report and named for the Sage report month, for example **September 2026 Royalty.xlsx**.
 - **Generate quarterly:** Enter or browse for three monthly royalty workbooks (`.xlsx`) in chronological order, then click **Generate Quarterly**. Use a complete calendar quarter, for example July, August, and September 2026. The app checks the invoice dates inside the workbooks, not the filenames. The report is saved beside **Month 1**, for example **Oatmeal Q3 2026 Royalty Report.xlsx**.
 
+Click **Back to reports** to return to the report chooser. Selecting a report again starts a fresh form and does not affect files already saved. Back is unavailable while a file picker is open or a report is generating.
+
 Canceling a picker leaves its field unchanged. The app shows the output path or an error in the same window.
 
 ### App updates
@@ -80,5 +82,5 @@ Use `encoding/json/v2` for JSON encoding and decoding in Go, not the legacy `enc
 
 ## Tests and limitations
 
-- Run `go test ./...` on macOS with Cgo or on Windows. The UI test checks both forms' generate buttons without opening a window, and processing tests use generated workbooks. The processing tests can also run on a headless Go environment with `go test ./internal/royalty`.
+- Run `go test ./...` on macOS with Cgo or on Windows. The UI tests check both forms' generate and Back buttons without opening a window, and processing tests use generated workbooks. The processing tests can also run on a headless Go environment with `go test ./internal/royalty`.
 - Windows builds can be cross-compiled, but have not been run on Windows. Microsoft Excel was unavailable for visual and print checks.
