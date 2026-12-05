@@ -1,18 +1,18 @@
-package main
+package desktop
 
 import (
 	"fmt"
-	"runtime"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
+
+	"gioui.org/app"
 )
 
 var (
 	commonDialogs = syscall.NewLazyDLL("comdlg32.dll")
 	openDialog    = commonDialogs.NewProc("GetOpenFileNameW")
 	dialogError   = commonDialogs.NewProc("CommDlgExtendedError")
-	messageBox    = syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW")
 )
 
 // openFileName mirrors the Windows OPENFILENAMEW layout on 64-bit systems.
@@ -43,11 +43,9 @@ type openFileName struct {
 	flagsEx          uint32
 }
 
-// initializeDialogs keeps the dialog and its extended error query on the same Windows thread.
-func initializeDialogs() { runtime.LockOSThread() }
-
-// selectFile opens the Windows desktop file picker directly and returns an empty path on cancel.
-func selectFile(title, extension string) (string, error) {
+// selectFile opens the Windows file picker on Gio's native thread, owned by the Gio window.
+// It returns a filesystem path, an empty path on cancel, or the picker error.
+func selectFile(view app.ViewEvent, title, extension string) (string, error) {
 	const (
 		hideReadOnly  = 0x00000004
 		noChangeDir   = 0x00000008
@@ -66,6 +64,7 @@ func selectFile(title, extension string) (string, error) {
 	file := make([]uint16, maxPath)
 	params := openFileName{
 		size:        uint32(unsafe.Sizeof(openFileName{})),
+		owner:       syscall.Handle(view.(app.Win32ViewEvent).HWND),
 		filter:      &filter[0],
 		filterIndex: 1,
 		file:        &file[0],
@@ -84,22 +83,4 @@ func selectFile(title, extension string) (string, error) {
 		return "", fmt.Errorf("Windows file picker error 0x%04X", code)
 	}
 	return "", nil
-}
-
-// notify shows a modal Win32 message box with an information or error icon and no console.
-func notify(title, message string, failed bool) {
-	const (
-		iconError     = 0x00000010
-		iconInfo      = 0x00000040
-		setForeground = 0x00010000
-	)
-	// Explicit terminators leave these valid Windows strings even if an input-derived message contains a NUL.
-	caption := utf16.Encode([]rune(title + "\x00"))
-	text := utf16.Encode([]rune(message + "\x00"))
-	flags := uintptr(setForeground | iconInfo)
-	if failed {
-		flags = setForeground | iconError
-	}
-	// MessageBoxW runs its own modal event loop until the user acknowledges the result.
-	messageBox.Call(0, uintptr(unsafe.Pointer(&text[0])), uintptr(unsafe.Pointer(&caption[0])), flags)
 }

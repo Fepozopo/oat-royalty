@@ -1,0 +1,163 @@
+package desktop
+
+import (
+	"image/color"
+	"strings"
+
+	"gioui.org/layout"
+	"gioui.org/op/paint"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+)
+
+const (
+	artistFile = iota
+	previousReport
+	sageReport
+	inputCount
+)
+
+// inputPaths holds an immutable snapshot of the form's paths in workbook processor order.
+type inputPaths [inputCount]string
+
+// ready reports whether every required path has been entered. The processor verifies the files.
+func (paths inputPaths) ready() bool {
+	for _, path := range paths {
+		if strings.TrimSpace(path) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// fileField holds one labeled path editor and its extension-filtered Browse button.
+type fileField struct {
+	label, extension string
+	path             widget.Editor
+	browse           widget.Clickable
+}
+
+// layout draws the field and returns its dimensions. canBrowse indicates whether the native window can own a picker.
+func (f *fileField) layout(gtx layout.Context, theme *material.Theme, canBrowse bool) layout.Dimensions {
+	return layout.Inset{Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(material.Subtitle2(theme, f.label).Layout),
+			layout.Rigid(layout.Spacer{Height: 4}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						border := widget.Border{Color: color.NRGBA{R: 114, G: 114, B: 114, A: 255}, CornerRadius: 4, Width: 1}
+						editor := material.Editor(theme, &f.path, "."+f.extension+" file path")
+						return border.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.UniformInset(10).Layout(gtx, editor.Layout)
+						})
+					}),
+					layout.Rigid(layout.Spacer{Width: 8}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !canBrowse {
+							gtx = gtx.Disabled()
+						}
+						return material.Button(theme, &f.browse, "Browse…").Layout(gtx)
+					}),
+				)
+			}),
+		)
+	})
+}
+
+// royaltyForm holds the input widgets and the selectable status text for one window.
+type royaltyForm struct {
+	fields     [inputCount]fileField
+	generate   widget.Clickable
+	list       layout.List
+	status     string
+	statusText widget.Selectable
+}
+
+// newForm returns an empty file-selection form with the three required inputs.
+func newForm() *royaltyForm {
+	f := &royaltyForm{
+		fields: [inputCount]fileField{
+			artistFile:     {label: "Artist text file", extension: "txt"},
+			previousReport: {label: "Previous royalty report", extension: "xlsx"},
+			sageReport:     {label: "Current Sage report", extension: "xlsx"},
+		},
+		list: layout.List{Axis: layout.Vertical},
+	}
+	for i := range f.fields {
+		f.fields[i].path.SingleLine = true
+	}
+	return f
+}
+
+// readEdits applies pending Gio editor events before Generate Report can snapshot the inputs.
+func (f *royaltyForm) readEdits(gtx layout.Context) {
+	for i := range f.fields {
+		for {
+			event, ok := f.fields[i].path.Update(gtx)
+			if !ok {
+				break
+			}
+			if _, changed := event.(widget.ChangeEvent); changed {
+				f.status = ""
+			}
+		}
+	}
+}
+
+// inputs returns the visible paths without altering whitespace in filenames.
+func (f *royaltyForm) inputs() (paths inputPaths) {
+	for i := range f.fields {
+		paths[i] = f.fields[i].path.Text()
+	}
+	return paths
+}
+
+// browseClick returns the field whose Browse button was pressed, or nil if no picker should open.
+func (f *royaltyForm) browseClick(gtx layout.Context, canBrowse bool) *fileField {
+	if canBrowse {
+		for i := range f.fields {
+			if f.fields[i].browse.Clicked(gtx) {
+				return &f.fields[i]
+			}
+		}
+	}
+	return nil
+}
+
+// layout renders the scrollable form and returns its dimensions. busy prevents edits during a picker or generation job.
+func (f *royaltyForm) layout(gtx layout.Context, theme *material.Theme, busy, canBrowse bool) layout.Dimensions {
+	// Fill the full viewport so Gio's default surface color doesn't compete with the theme's text colors.
+	paint.Fill(gtx.Ops, theme.Bg)
+	return layout.UniformInset(24).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		const (
+			heading    = 0
+			firstField = 1
+			action     = firstField + inputCount
+			status     = action + 1
+		)
+		return f.list.Layout(gtx, status+1, func(gtx layout.Context, row int) layout.Dimensions {
+			switch row {
+			case heading:
+				return layout.Inset{Bottom: 16}.Layout(gtx, material.H5(theme, "Generate a royalty report").Layout)
+			case action:
+				if busy || !f.inputs().ready() {
+					gtx = gtx.Disabled()
+				}
+				return layout.W.Layout(gtx, material.Button(theme, &f.generate, "Generate Report").Layout)
+			case status:
+				if f.status == "" {
+					return layout.Dimensions{}
+				}
+				label := material.Body2(theme, f.status)
+				label.State = &f.statusText // Let users copy the output path or error without changing it.
+				return layout.Inset{Top: 12}.Layout(gtx, label.Layout)
+			default:
+				if busy {
+					gtx = gtx.Disabled()
+				}
+				return f.fields[row-firstField].layout(gtx, theme, canBrowse)
+			}
+		})
+	})
+}

@@ -11,7 +11,7 @@ MACOS_MIN := 13.0
 # Build all supported architectures from an Apple silicon Mac.
 all: darwin-arm64 windows
 
-# Assemble and ad-hoc sign the Finder-launchable app using the native AppKit bridge.
+# Assemble and ad-hoc sign the Finder-launchable Gio app.
 darwin-arm64:
 	mkdir -p "$(MAC_APP)/Contents/MacOS"
 	cp packaging/macos/Info.plist "$(MAC_APP)/Contents/Info.plist"
