@@ -73,27 +73,29 @@ func (f *fileField) layout(gtx layout.Context, theme *material.Theme, canBrowse 
 	})
 }
 
-// royaltyForm holds one report screen's controls, file fields, and selectable status text.
+// royaltyForm holds one report screen's controls, file fields, instructions, and selectable status text.
 type royaltyForm struct {
-	fields     [inputCount]fileField
-	back       widget.Clickable
-	generate   widget.Clickable
-	list       layout.List
-	heading    string
-	action     string
-	status     string
-	statusText widget.Selectable
+	fields       [inputCount]fileField
+	back         widget.Clickable
+	generate     widget.Clickable
+	list         layout.List
+	heading      string
+	instructions string
+	action       string
+	status       string
+	statusText   widget.Selectable
 }
 
-// newForm returns an empty form with the three file fields for the chosen report mode.
+// newForm returns an empty form with the file fields and any instructions for the chosen report mode.
 func newForm(mode reportMode) *royaltyForm {
 	f := &royaltyForm{list: layout.List{Axis: layout.Vertical}}
 	if mode == quarterly {
 		f.heading, f.action = "Generate a quarterly royalty report", "Generate Quarterly"
+		f.instructions = "Choose three monthly workbooks from the same calendar quarter, in any order."
 		f.fields = [inputCount]fileField{
-			{label: "Month 1", extension: "xlsx"},
-			{label: "Month 2", extension: "xlsx"},
-			{label: "Month 3", extension: "xlsx"},
+			{label: "Workbook 1", extension: "xlsx"},
+			{label: "Workbook 2", extension: "xlsx"},
+			{label: "Workbook 3", extension: "xlsx"},
 		}
 	} else {
 		f.heading, f.action = "Generate a royalty report", "Generate Report"
@@ -165,8 +167,8 @@ func (f *royaltyForm) layout(gtx layout.Context, theme *material.Theme, busy, ca
 	})
 }
 
-// layoutFields draws the scrollable heading, file fields, generate action, and status, returning their dimensions.
-// busy disables editing and generation; canBrowse allows native file pickers when idle.
+// layoutFields draws the scrollable heading, instructions, file fields, generate action, and status.
+// It returns their dimensions; busy disables editing and generation, and canBrowse allows native file pickers when idle.
 func (f *royaltyForm) layoutFields(gtx layout.Context, theme *material.Theme, busy, canBrowse bool) layout.Dimensions {
 	const (
 		heading    = 0
@@ -177,7 +179,17 @@ func (f *royaltyForm) layoutFields(gtx layout.Context, theme *material.Theme, bu
 	return f.list.Layout(gtx, status+1, func(gtx layout.Context, row int) layout.Dimensions {
 		switch row {
 		case heading:
-			return layout.Inset{Bottom: 16}.Layout(gtx, material.H5(theme, f.heading).Layout)
+			return layout.Inset{Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				title := material.H5(theme, f.heading)
+				if f.instructions == "" {
+					return title.Layout(gtx)
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(title.Layout),
+					layout.Rigid(layout.Spacer{Height: 4}.Layout),
+					layout.Rigid(material.Body2(theme, f.instructions).Layout),
+				)
+			})
 		case action:
 			if busy || !f.inputs().ready() {
 				gtx = gtx.Disabled()

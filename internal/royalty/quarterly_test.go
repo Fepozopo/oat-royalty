@@ -67,10 +67,11 @@ func saveQuarterInput(t *testing.T, path, period string, artists ...quarterFixtu
 	}
 }
 
-// TestGenerateQuarterly checks tab order, stacking, absent months, and value-only totals in the saved workbook.
+// TestGenerateQuarterly checks that unordered inputs produce a chronological workbook beside the earliest month.
+// It verifies tab order, stacking, absent months, value-only totals, and unmodified input and output files.
 func TestGenerateQuarterly(t *testing.T) {
-	dir := t.TempDir()
-	paths := [3]string{filepath.Join(dir, "a.xlsx"), filepath.Join(dir, "b.xlsx"), filepath.Join(dir, "c.xlsx")}
+	dir, julyDir := t.TempDir(), t.TempDir()
+	paths := [3]string{filepath.Join(julyDir, "z.xlsx"), filepath.Join(dir, "a.xlsx"), filepath.Join(dir, "b.xlsx")}
 	saved := 9.125 // Deliberately different from the detail sum to catch a recalculated footer.
 	saveQuarterInput(t, paths[0], julyPeriod, quarterFixtureArtist{"Backland", []float64{2.5, 1.25}, &saved})
 	saveQuarterInput(t, paths[1], augustPeriod, quarterFixtureArtist{"BACKLAND", []float64{3.125, 2.375}, nil})
@@ -80,10 +81,11 @@ func TestGenerateQuarterly(t *testing.T) {
 	for i, path := range paths {
 		before[i] = fileBytes(t, path)
 	}
-	wantPath := filepath.Join(dir, "Oatmeal Q3 2026 Royalty Report.xlsx")
-	path, err := royalty.GenerateQuarterly(paths[0], paths[1], paths[2])
+	selected := [3]string{paths[2], paths[0], paths[1]}
+	wantPath := filepath.Join(julyDir, "Oatmeal Q3 2026 Royalty Report.xlsx")
+	path, err := royalty.GenerateQuarterly(selected[0], selected[1], selected[2])
 	if err != nil || path != wantPath {
-		t.Fatalf("GenerateQuarterly(%q) = %q, %v; want %q, nil", paths, path, err, wantPath)
+		t.Fatalf("GenerateQuarterly(%q) = %q, %v; want %q, nil", selected, path, err, wantPath)
 	}
 	// OpenFile reads the published workbook, including the physical tab order.
 	book, err := excelize.OpenFile(path)
@@ -137,29 +139,37 @@ func TestGenerateQuarterly(t *testing.T) {
 	}
 }
 
-// TestGenerateQuarterlyRejectsInvalidMonths checks that input order and calendar-quarter boundaries are enforced.
+// TestGenerateQuarterlyRejectsInvalidMonths checks that only a complete calendar quarter can be published.
 func TestGenerateQuarterlyRejectsInvalidMonths(t *testing.T) {
 	dir := t.TempDir()
-	july, august, september, otherYear := filepath.Join(dir, "a.xlsx"), filepath.Join(dir, "b.xlsx"), filepath.Join(dir, "c.xlsx"), filepath.Join(dir, "d.xlsx")
+	july := filepath.Join(dir, "july.xlsx")
+	august := filepath.Join(dir, "august.xlsx")
+	anotherAugust := filepath.Join(dir, "another-august.xlsx")
+	september := filepath.Join(dir, "september.xlsx")
+	october := filepath.Join(dir, "october.xlsx")
+	otherYear := filepath.Join(dir, "other-year.xlsx")
 	artist := quarterFixtureArtist{name: "Artist", dues: []float64{1}}
 	saveQuarterInput(t, july, julyPeriod, artist)
 	saveQuarterInput(t, august, augustPeriod, artist)
+	saveQuarterInput(t, anotherAugust, augustPeriod, artist)
 	saveQuarterInput(t, september, septemberPeriod, artist)
-	saveQuarterInput(t, otherYear, "Invoices Dated 8/1/2027 to 8/31/2027", artist)
+	saveQuarterInput(t, october, "Invoices Dated 10/1/2026 to 10/31/2026", artist)
+	saveQuarterInput(t, otherYear, "Invoices Dated 9/1/2027 to 9/30/2027", artist)
 	for _, test := range []struct {
-		name      string
-		paths     [3]string
-		wantError string
+		name         string
+		paths        [3]string
+		wantExpected string
+		wantActual   string
 	}{
-		{"starts within a quarter", [3]string{august, september, july}, "Month 1 must start a calendar quarter"},
-		{"out of order", [3]string{july, september, august}, "Month 2 must be August 2026, got September 2026"},
-		{"duplicate month", [3]string{july, august, august}, "Month 3 must be September 2026, got August 2026"},
-		{"different year", [3]string{july, otherYear, september}, "Month 2 must be August 2026, got August 2027"},
+		{"crosses a quarter boundary", [3]string{october, august, september}, "July 2026", "August 2026"},
+		{"duplicate month in distinct files", [3]string{anotherAugust, july, august}, "September 2026", "August 2026"},
+		{"different year", [3]string{otherYear, august, july}, "September 2026", "September 2027"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path, err := royalty.GenerateQuarterly(test.paths[0], test.paths[1], test.paths[2])
-			if path != "" || err == nil || !strings.Contains(err.Error(), test.wantError) {
-				t.Errorf("GenerateQuarterly(%q) = %q, %v; want no path and a diagnostic containing %q", test.paths, path, err, test.wantError)
+			if path != "" || err == nil || !strings.Contains(err.Error(), "expected "+test.wantExpected) || !strings.Contains(err.Error(), "contains "+test.wantActual) {
+				t.Errorf("GenerateQuarterly(%q) = %q, %v; want no path and a diagnostic expecting %s but finding %s",
+					test.paths, path, err, test.wantExpected, test.wantActual)
 			}
 		})
 	}

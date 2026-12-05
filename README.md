@@ -7,7 +7,7 @@ A desktop app that updates a royalty workbook from a monthly Sage 100 report or 
 Double-click **oat_royalty.app** on Apple silicon or the `.exe` for your Windows architecture, then choose a report:
 
 - **Generate monthly royalty:** Enter or browse for the UTF-8 artist text file (`.txt`), the previous royalty report (`.xlsx`), and the current Sage report (`.xlsx`). Click **Generate Report**. The report is saved beside the previous royalty report and named for the Sage report month, for example **September 2026 Royalty.xlsx**.
-- **Generate quarterly:** Enter or browse for three monthly royalty workbooks (`.xlsx`) in chronological order, then click **Generate Quarterly**. Use a complete calendar quarter, for example July, August, and September 2026. The app checks the invoice dates inside the workbooks, not the filenames. The report is saved beside **Month 1**, for example **Oatmeal Q3 2026 Royalty Report.xlsx**.
+- **Generate quarterly:** Enter or browse for three monthly royalty workbooks (`.xlsx`) in any order, then click **Generate Quarterly**. Use one workbook per month of a complete calendar quarter, for example July, August, and September 2026. The app sorts by the invoice dates inside the workbooks, not their filenames. It saves the report beside the earliest month's workbook, for example **Oatmeal Q3 2026 Royalty Report.xlsx**.
 
 Click **Back to reports** to return to the report chooser. Selecting a report again starts a fresh form and does not affect files already saved. Back is unavailable while a file picker is open or a report is generating.
 

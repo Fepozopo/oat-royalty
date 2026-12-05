@@ -13,57 +13,63 @@ import (
 )
 
 const (
-	monthsPerQuarter = 3
-	quarterTableCols = "ABCDEFG"
-	quarterGapRows   = 2
+	monthsPerQuarter   = 3
+	quarterTableCols   = "ABCDEFG"
+	quarterGapRows     = 2
+	invoiceMonthLayout = "January 2006"
 )
 
-// quarterMonth holds an open input workbook, its invoice month, and its artist and style mappings.
+// quarterMonth holds an open input workbook, its path and invoice month, and its artist and style mappings.
 type quarterMonth struct {
 	book        *excelize.File
 	period      time.Time
+	path        string
 	artistSheet map[string]string
 	styles      map[int]int
 }
 
-// GenerateQuarterly combines three monthly royalty workbooks from the same calendar quarter,
-// in order, with SUMMARY before the artist tabs. It returns the absolute output path beside month1
-// and never overwrites an existing file.
-func GenerateQuarterly(month1, month2, month3 string) (string, error) {
+// GenerateQuarterly accepts workbook paths in any order and requires one invoice month per workbook
+// from a single calendar quarter. It stacks artist tables chronologically and returns the absolute
+// output path beside the earliest month's workbook. It never overwrites an existing file.
+func GenerateQuarterly(path1, path2, path3 string) (string, error) {
 	var months [monthsPerQuarter]quarterMonth
-	artists := make(map[string]struct{})
-	var start time.Time
-	for i, path := range [monthsPerQuarter]string{month1, month2, month3} {
+	for i, path := range [monthsPerQuarter]string{path1, path2, path3} {
 		if !strings.EqualFold(filepath.Ext(path), ".xlsx") {
-			return "", fmt.Errorf("Month %d: expected an .xlsx workbook, got %q", i+1, path)
+			return "", fmt.Errorf("Workbook %d: expected an .xlsx workbook, got %q", i+1, path)
 		}
 		// OpenFile loads the input without modifying it. Close releases reader resources after copying.
 		book, err := excelize.OpenFile(path)
 		if err != nil {
-			return "", fmt.Errorf("Month %d: open %q: %w", i+1, path, err)
+			return "", fmt.Errorf("Workbook %d: open %q: %w", i+1, path, err)
 		}
 		defer book.Close()
 		month, err := indexQuarterMonth(book)
 		if err != nil {
-			return "", fmt.Errorf("Month %d (%q): %w", i+1, path, err)
+			return "", fmt.Errorf("Workbook %d (%q): %w", i+1, path, err)
 		}
-		if i == 0 {
-			start = month.period
-			if (int(start.Month())-1)%monthsPerQuarter != 0 {
-				return "", fmt.Errorf("Month 1 must start a calendar quarter (January, April, July, or October), got %s", start.Format("January 2006"))
-			}
-		}
-		if want := start.AddDate(0, i, 0); !month.period.Equal(want) {
-			return "", fmt.Errorf("Month %d must be %s, got %s", i+1, want.Format("January 2006"), month.period.Format("January 2006"))
-		}
+		month.path = path
 		months[i] = month
+	}
+
+	// Use invoice dates for both report order and destination so selection order cannot affect either.
+	slices.SortFunc(months[:], func(a, b quarterMonth) int { return a.period.Compare(b.period) })
+	first := months[0].period
+	monthIndex := int(first.Month()) - 1
+	start := first.AddDate(0, -(monthIndex % monthsPerQuarter), 0)
+	quarter := fmt.Sprintf("Q%d %d", monthIndex/monthsPerQuarter+1, start.Year())
+	artists := make(map[string]struct{})
+	for i := range months {
+		month := &months[i]
+		if want := start.AddDate(0, i, 0); !month.period.Equal(want) {
+			return "", fmt.Errorf("select one workbook for each month of %s: expected %s, but %q contains %s",
+				quarter, want.Format(invoiceMonthLayout), month.path, month.period.Format(invoiceMonthLayout))
+		}
 		for artist := range month.artistSheet {
 			artists[artist] = struct{}{}
 		}
 	}
 
-	quarter := fmt.Sprintf("Q%d %d", (int(start.Month())-1)/monthsPerQuarter+1, start.Year())
-	outputPath, err := filepath.Abs(filepath.Join(filepath.Dir(month1), "Oatmeal "+quarter+" Royalty Report.xlsx"))
+	outputPath, err := filepath.Abs(filepath.Join(filepath.Dir(months[0].path), "Oatmeal "+quarter+" Royalty Report.xlsx"))
 	if err != nil {
 		return "", fmt.Errorf("resolve output path: %w", err)
 	}
@@ -90,7 +96,7 @@ func GenerateQuarterly(month1, month2, month3 string) (string, error) {
 			var rows int
 			rows, dues[i][j], err = month.copyTable(output, name, offset, &widths)
 			if err != nil {
-				return "", fmt.Errorf("Month %d, artist %q: %w", j+1, name, err)
+				return "", fmt.Errorf("%s (%q), artist %q: %w", month.period.Format(invoiceMonthLayout), month.path, name, err)
 			}
 			offset += rows + quarterGapRows
 		}
@@ -111,7 +117,7 @@ func GenerateQuarterly(month1, month2, month3 string) (string, error) {
 	return outputPath, nil
 }
 
-// indexQuarterMonth maps uppercase artist names to input tabs and verifies that they share one invoice month.
+// indexQuarterMonth returns the workbook's artist-tab mappings and shared invoice month, or an error for invalid tabs.
 func indexQuarterMonth(book *excelize.File) (quarterMonth, error) {
 	month := quarterMonth{book: book, artistSheet: make(map[string]string), styles: make(map[int]int)}
 	// GetSheetList enumerates tabs in the source workbook; the monthly SUMMARY is not an artist table.
@@ -135,7 +141,7 @@ func indexQuarterMonth(book *excelize.File) (quarterMonth, error) {
 		if len(month.artistSheet) == 0 {
 			month.period = period
 		} else if !month.period.Equal(period) {
-			return quarterMonth{}, cellError(sheet, royaltyPeriodCell, "expected %s, got %s", month.period.Format("January 2006"), period.Format("January 2006"))
+			return quarterMonth{}, cellError(sheet, royaltyPeriodCell, "expected %s, got %s", month.period.Format(invoiceMonthLayout), period.Format(invoiceMonthLayout))
 		}
 		month.artistSheet[name] = sheet
 	}
