@@ -1,3 +1,4 @@
+// Package royalty_test exercises royalty generation through the saved workbook and public API.
 package royalty_test
 
 import (
@@ -44,6 +45,16 @@ func workbookTest(t *testing.T, roster string, customize func(template, report *
 	if _, err := template.NewSheet("Artist"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := template.NewSheet("SUMMARY"); err != nil {
+		t.Fatal(err)
+	}
+	setCell(t, template, "SUMMARY", "A3", "Artist Display Name")
+	setCell(t, template, "SUMMARY", "A4", "TOTALS")
+	setCell(t, template, "Artist", "A2", "ARTIST DISPLAY NAME")
+	// MergeCell represents the artist title row used by the workbook layout; A2 remains its anchor.
+	if err := template.MergeCell("Artist", "A2", "G2"); err != nil {
+		t.Fatal(err)
+	}
 	setCell(t, template, "Artist", "A3", "previous period")
 	setCell(t, template, "Artist", "A4", "leave this header")
 	setCell(t, template, "Artist", "A5", 42)
@@ -87,7 +98,7 @@ func setSageDetail(t *testing.T, report *excelize.File, row string, sku any, sal
 	}
 }
 
-// TestGenerate matches net sales by SKU regardless of order and ignores non-detail rows in the custom export.
+// TestGenerate matches net sales by SKU and totals only detail rows, regardless of export order.
 func TestGenerate(t *testing.T) {
 	f := workbookTest(t, "\ufeffArtist\r\n\r\n \t\r\n", func(template, report *excelize.File) {
 		// Give the earlier royalty row a later report match to catch any report cursor.
@@ -115,10 +126,6 @@ func TestGenerate(t *testing.T) {
 			setCell(t, template, "Artist", "D"+row.number, 10)
 			setCell(t, template, "Artist", "G"+row.number, row.balance)
 		}
-		// SetCellFormula constructs a summary cell that depends on the updated artist sheet.
-		if err := template.SetCellFormula("Sheet1", "A1", "SUM(Artist!C5:C9)"); err != nil {
-			t.Fatal(err)
-		}
 	})
 	beforeTemplate, beforeReport := fileBytes(t, f.template), fileBytes(t, f.report)
 	got, err := f.generate()
@@ -136,6 +143,8 @@ func TestGenerate(t *testing.T) {
 		{"A4", "leave this header"},
 		{"A7", "001"},
 		{"C6", "999"},
+		{"A10", "TOTALS"},
+		{"D10", ""},
 	} {
 		// GetCellValue with raw values checks report text and numbers independently of display formatting.
 		actual, err := book.GetCellValue("Artist", check.cell, excelize.Options{RawCellValue: true})
@@ -151,29 +160,140 @@ func TestGenerate(t *testing.T) {
 		{"7", [5]float64{5, 20, 2, 0, 3}},
 		{"8", [5]float64{0, 0, 0, 0, 0}},
 		{"9", [5]float64{3, 0, 0, 0, 3}},
+		{"10", [5]float64{9.25, 37.25, 3.725, .475, 6}},
 	} {
-		for i, column := range "BCEFG" {
-			cell := string(column) + check.row
-			text, err := book.GetCellValue("Artist", cell, excelize.Options{RawCellValue: true})
-			actual, parseErr := strconv.ParseFloat(text, 64)
-			if err != nil || parseErr != nil || !(math.Abs(actual-check.values[i]) <= 1e-12) {
-				t.Errorf("Artist!%s = %q, error = %v; want %g", cell, text, errors.Join(err, parseErr), check.values[i])
-			}
-		}
-	}
-	// GetCellFormula reads the saved expression instead of its cached result.
-	formula, err := book.GetCellFormula("Sheet1", "A1")
-	if err != nil || formula != "SUM(Artist!C5:C9)" {
-		t.Errorf("summary formula = %q, %v; want SUM(Artist!C5:C9)", formula, err)
-	}
-	// GetCalcProps reads the instructions Excel will use when opening the output.
-	props, err := book.GetCalcProps()
-	if err != nil || props.FullCalcOnLoad == nil || !*props.FullCalcOnLoad {
-		t.Errorf("output %q does not request recalculation on open (error: %v)", got, err)
+		assertAmounts(t, book, "Artist", check.row, "BCEFG", check.values[:])
 	}
 	if !bytes.Equal(fileBytes(t, f.template), beforeTemplate) || !bytes.Equal(fileBytes(t, f.report), beforeReport) {
 		t.Fatal("expected the template and Sage input bytes to remain unchanged")
 	}
+}
+
+// assertAmounts checks the stored numeric literals at the given row and columns, before display formatting.
+func assertAmounts(t *testing.T, book *excelize.File, sheet, row, columns string, want []float64) {
+	t.Helper()
+	for i, col := range columns {
+		cell := string(col) + row
+		// GetCellValue reads raw values, GetCellType distinguishes numeric text, and GetCellFormula checks the expression.
+		text, valueErr := book.GetCellValue(sheet, cell, excelize.Options{RawCellValue: true})
+		kind, kindErr := book.GetCellType(sheet, cell)
+		formula, formulaErr := book.GetCellFormula(sheet, cell)
+		actual, parseErr := strconv.ParseFloat(text, 64)
+		if err := errors.Join(valueErr, kindErr, formulaErr, parseErr); err != nil ||
+			(kind != excelize.CellTypeNumber && kind != excelize.CellTypeUnset) || formula != "" || !(math.Abs(actual-want[i]) <= 1e-12) {
+			t.Errorf("%s!%s = %q (type %v, formula %q, error %v); want literal number %g", sheet, cell, text, kind, formula, err, want[i])
+		}
+	}
+}
+
+// TestGenerateEmptyArtist verifies a zero footer immediately after the header when there are no SKUs.
+func TestGenerateEmptyArtist(t *testing.T) {
+	f := workbookTest(t, "Artist", func(template, _ *excelize.File) {
+		for _, cell := range []string{"A5", "D5", "G5"} {
+			setCell(t, template, "Artist", cell, nil)
+		}
+	})
+	path, err := f.generate()
+	if err != nil {
+		t.Fatalf("Generate without artist detail: %v; want a workbook", err)
+	}
+	// OpenFile reads the first possible footer row from the saved output, not from the template.
+	book, err := excelize.OpenFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	// GetCellValue reads the label identifying row 5 as a footer instead of detail.
+	label, err := book.GetCellValue("Artist", "A5")
+	if err != nil || label != "TOTALS" {
+		t.Errorf("Artist!A5 with no detail = %q, %v; want TOTALS", label, err)
+	}
+	assertAmounts(t, book, "Artist", "5", "BCEFG", []float64{0, 0, 0, 0, 0})
+}
+
+// TestGenerateSummary verifies that artist titles match Summary rows regardless of case, whitespace, or roster order.
+func TestGenerateSummary(t *testing.T) {
+	f := workbookTest(t, "Artist\nOther", func(template, report *excelize.File) {
+		if _, err := template.NewSheet("Other"); err != nil {
+			t.Fatal(err)
+		}
+		setCell(t, template, "Other", "A2", "  OTHER\u00a0DISPLAY  NAME  ")
+		setCell(t, template, "Other", "A5", "SKU2")
+		setCell(t, template, "Other", "D5", 20)
+		setCell(t, template, "Other", "G5", 10)
+		setSageDetail(t, report, "5", "SKU2", 30)
+		setCell(t, template, "SUMMARY", "A3", "Other Display Name")
+		setCell(t, template, "SUMMARY", "A4", "Artist Display Name")
+		setCell(t, template, "SUMMARY", "A5", "TOTALS")
+		setCell(t, template, "SUMMARY", "F3", "Keep this note")
+		for _, row := range []string{"3", "4", "5"} {
+			for _, col := range "BCD" {
+				// SetCellFormula puts a wrong legacy result in every totals cell to catch any read-back or unwritten cell.
+				if err := template.SetCellFormula("SUMMARY", string(col)+row, "=100+50"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	})
+	path, err := f.generate()
+	if err != nil {
+		t.Fatalf("Generate with reversed Summary order: %v; want a workbook", err)
+	}
+	// OpenFile reloads the saved workbook without asking Excel to evaluate its formulas.
+	book, err := excelize.OpenFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	assertAmounts(t, book, "SUMMARY", "3", "BCD", []float64{6, 6, 0})
+	assertAmounts(t, book, "SUMMARY", "4", "BCD", []float64{1.725, 1.25, .475})
+	assertAmounts(t, book, "SUMMARY", "5", "BCD", []float64{7.725, 7.25, .475})
+	// GetCellValue reads the note preserved alongside the replaced numbers.
+	if note, err := book.GetCellValue("SUMMARY", "F3"); err != nil || note != "Keep this note" {
+		t.Errorf("SUMMARY!F3 = %q, %v; want %q", note, err, "Keep this note")
+	}
+}
+
+// TestGenerateRollover verifies that the next month updates the same footer without counting it as detail.
+func TestGenerateRollover(t *testing.T) {
+	f := workbookTest(t, "Artist", func(template, _ *excelize.File) {
+		// The blank row before the existing footer catches replacement at last SKU + 1 instead of in place.
+		setCell(t, template, "Artist", "A7", "TOTALS")
+		setCell(t, template, "Artist", "G7", 999)
+	})
+	previous, err := f.generate()
+	if err != nil {
+		t.Fatalf("Generate first month: %v; want a workbook", err)
+	}
+	// OpenFile reads the prior Sage fixture so SaveAs can write a distinct second-month input.
+	report, err := excelize.OpenFile(f.report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer report.Close()
+	setCell(t, report, "Sheet1", "B1", "Invoices Dated 3/1/2024 to 3/31/2024")
+	setCell(t, report, "Sheet1", "D4", 40)
+	f.template, f.report = previous, filepath.Join(filepath.Dir(previous), "sage-march.xlsx")
+	if err := report.SaveAs(f.report); err != nil {
+		t.Fatal(err)
+	}
+	path, err := f.generate()
+	if err != nil {
+		t.Fatalf("Generate next month from %q: %v; want a workbook", previous, err)
+	}
+	// OpenFile reloads the March output to check the stored footer and summary.
+	book, err := excelize.OpenFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	// GetRows enumerates the stored rows so an extra footer anywhere on the sheet is caught.
+	rows, err := book.GetRows("Artist")
+	if err != nil || len(rows) != 7 || len(rows[5]) != 0 || len(rows[6]) == 0 || rows[6][0] != "TOTALS" {
+		t.Fatalf("Artist rows in March: %v, %v; want row 6 blank and a single footer at row 7", rows, err)
+	}
+	assertAmounts(t, book, "Artist", "7", "BCEFG", []float64{0, 40, 4, 4, 0})
+	assertAmounts(t, book, "SUMMARY", "4", "BCD", []float64{4, 0, 4})
 }
 
 // TestGenerateNegativeSageSales checks that a negative report sale earns no royalty and leaves the balance intact.
@@ -213,6 +333,33 @@ func TestGenerateInvalidInputs(t *testing.T) {
 		{"invalid roster UTF-8", "Artist\xff", "must be UTF-8", nil},
 		{"duplicate artist", "Artist\nArtist", "line 2: duplicate artist", nil},
 		{"missing artist sheet", "Not present", "worksheet \"Not present\" not found", nil},
+		{"missing artist title", "Artist", `"Artist"!A2: expected the artist's full name`, func(t *testing.T, a, _ *excelize.File) {
+			setCell(t, a, "Artist", "A2", nil)
+		}},
+		{"duplicate artist title", "Artist\nOther", `"Other"!A2: duplicate artist name`, func(t *testing.T, a, _ *excelize.File) {
+			// NewSheet creates a second roster sheet with the same full name despite different casing.
+			if _, err := a.NewSheet("Other"); err != nil {
+				t.Fatal(err)
+			}
+			setCell(t, a, "Other", "A2", "Artist Display Name")
+		}},
+		{"missing Summary artist", "Artist", `"Artist"!A2: artist name is missing from SUMMARY column A`, func(t *testing.T, a, _ *excelize.File) {
+			setCell(t, a, "SUMMARY", "A3", nil)
+		}},
+		{"unmatched Summary artist", "Artist", `"SUMMARY"!A3: artist name "Typo" does not match A2`, func(t *testing.T, a, _ *excelize.File) {
+			setCell(t, a, "SUMMARY", "A3", "Typo")
+		}},
+		{"duplicate Summary artist", "Artist", `"SUMMARY"!A4: duplicate artist name`, func(t *testing.T, a, _ *excelize.File) {
+			setCell(t, a, "SUMMARY", "A4", "ARTIST  DISPLAY NAME")
+			setCell(t, a, "SUMMARY", "A5", "TOTALS")
+		}},
+		{"duplicate artist footer", "Artist", `"Artist"!A7: duplicate TOTALS row`, func(t *testing.T, a, _ *excelize.File) {
+			setCell(t, a, "Artist", "A6", "TOTALS")
+			setCell(t, a, "Artist", "A7", "TOTALS")
+		}},
+		{"occupied artist footer slot", "Artist", `"Artist"!C6: cannot add TOTALS row over existing content`, func(t *testing.T, a, _ *excelize.File) {
+			setCell(t, a, "Artist", "C6", "Keep this note")
+		}},
 		{"missing report sheet", "Artist", "worksheet \"Sheet1\" not found", func(t *testing.T, _, r *excelize.File) {
 			if err := r.SetSheetName("Sheet1", "Other"); err != nil {
 				t.Fatal(err)

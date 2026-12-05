@@ -22,10 +22,23 @@ const (
 	royaltySKUSlot     = 0 // Column A, zero-based in the row returned by Excelize.
 	royaltyRateSlot    = 3 // Column D.
 	royaltyBalanceSlot = 6 // Column G.
+	royaltyAmountCols  = "BCEFG"
+	totalsLabel        = "TOTALS"
 )
 
-// Generate reads a UTF-8 artist roster, a royalty template, and a Sage report.
-// It returns the absolute path of the completed workbook and never replaces an existing file.
+const (
+	startingBalance = iota
+	netSales
+	amountEarned
+	amountDue
+	remainingBalance
+)
+
+// royaltyAmounts holds one SKU's amounts or their sums, in royaltyAmountCols order.
+type royaltyAmounts [len(royaltyAmountCols)]float64
+
+// Generate reads a UTF-8 artist roster, a royalty template, and a Sage report and writes
+// the detail and totals as numbers. It returns the absolute output path without replacing an existing file.
 func Generate(rosterPath, templatePath, sagePath string) (string, error) {
 	for _, path := range []string{templatePath, sagePath} {
 		if !strings.EqualFold(filepath.Ext(path), ".xlsx") {
@@ -52,11 +65,6 @@ func Generate(rosterPath, templatePath, sagePath string) (string, error) {
 	defer book.Close() // Close releases Excelize's reader resources and temporary files, not the workbook on disk.
 	if err := applyReport(book, artists, report); err != nil {
 		return "", fmt.Errorf("royalty template: %w", err)
-	}
-	// SetCalcProps tells Excel to refresh dependent summary formulas when it opens the result.
-	fullCalc := true
-	if err := book.SetCalcProps(&excelize.CalcPropsOptions{FullCalcOnLoad: &fullCalc}); err != nil {
-		return "", fmt.Errorf("request recalculation: %w", err)
 	}
 	if err := publish(outputPath, func(w io.Writer) error {
 		// Write serializes the edited XLSX to the temporary writer instead of saving over the template.
@@ -95,13 +103,17 @@ func readArtists(path string) ([]string, error) {
 	return artists, nil
 }
 
-// applyReport updates the listed artist sheets in book from report, rejecting duplicate SKUs
-// and negative template rates or starting balances.
+// applyReport writes detail and totals to the listed artist sheets in book from report,
+// then writes the same artist totals to SUMMARY. Invalid detail or layout produces an error.
 func applyReport(book *excelize.File, artists []string, report reportData) error {
 	// GetSheetList returns the workbook's sheet names; require exact names even if Excelize's lookup is case-insensitive.
 	sheets := book.GetSheetList()
 	seen := make(map[string]string)
+	totalsByArtist := make(map[string]royaltyAmounts, len(artists))
 	for _, sheet := range artists {
+		if sheet == summarySheet {
+			return fmt.Errorf("summary worksheet %q cannot be listed as an artist", sheet)
+		}
 		if !slices.Contains(sheets, sheet) {
 			return fmt.Errorf("artist worksheet %q not found", sheet)
 		}
@@ -109,6 +121,8 @@ func applyReport(book *excelize.File, artists []string, report reportData) error
 		if err != nil {
 			return err
 		}
+		var totals royaltyAmounts
+		lastDetail, footer := firstRoyaltyRow-1, 0
 		err = visitRows(book, sheet, firstRoyaltyRow, func(row int, raw []string) error {
 			suffix := strconv.Itoa(row)
 			cell := "A" + suffix
@@ -116,10 +130,19 @@ func applyReport(book *excelize.File, artists []string, report reportData) error
 			if err != nil || sku == "" {
 				return err
 			}
-			for _, span := range mergedRows {
-				if span.first <= row && row <= span.last {
-					return cellError(sheet, cell, "royalty detail rows require unmerged cells in A:G")
+			// A reserved label keeps a previous month's footer out of SKU and balance processing.
+			if sku == totalsLabel {
+				if footer != 0 {
+					return cellError(sheet, cell, "duplicate %s row", totalsLabel)
 				}
+				footer = row
+				return nil
+			}
+			if footer != 0 {
+				return cellError(sheet, cell, "royalty detail cannot follow the %s row", totalsLabel)
+			}
+			if rowInSpans(row, mergedRows) {
+				return cellError(sheet, cell, "royalty detail rows require unmerged cells in A:G")
 			}
 			if first, exists := seen[sku]; exists {
 				return cellError(sheet, cell, "duplicate royalty SKU %q (first listed at %s)", sku, first)
@@ -135,24 +158,102 @@ func applyReport(book *excelize.File, artists []string, report reportData) error
 			}
 			sales := report.sales[sku] // Go returns zero for an absent SKU.
 			earned := sales * (rate / 100)
-			if math.IsInf(earned, 0) {
-				return cellError(sheet, "E"+suffix, "earned amount exceeds numeric range")
+			amounts := royaltyAmounts{
+				startingBalance:  balance,
+				netSales:         sales,
+				amountEarned:     earned,
+				amountDue:        max(0, earned-balance),
+				remainingBalance: max(0, balance-earned),
 			}
-			for i, value := range [5]float64{balance, sales, earned, max(0, earned-balance), max(0, balance-earned)} {
-				address := string("BCEFG"[i]) + suffix
-				// SetCellFloat keeps the style and writes a numeric literal at Excelize's automatic precision.
-				if err := book.SetCellFloat(sheet, address, value, -1, 64); err != nil {
-					return cellError(sheet, address, "write amount: %w", err)
-				}
+			// Advances belong to individual SKUs; summing due and balance after this split preserves that rule.
+			for i, amount := range amounts {
+				totals[i] += amount
 			}
-			return nil
+			lastDetail = row
+			return writeAmounts(book, sheet, row, royaltyAmountCols, amounts[:])
 		})
 		if err != nil {
 			return err
 		}
+		if err := writeArtistTotals(book, sheet, lastDetail, footer, totals, mergedRows); err != nil {
+			return err
+		}
+		totalsByArtist[sheet] = totals
 		// SetCellStr writes the exact Sage period label and keeps the template's styling and merge.
 		if err := book.SetCellStr(sheet, royaltyPeriodCell, report.label); err != nil {
 			return cellError(sheet, royaltyPeriodCell, "write report period: %w", err)
+		}
+	}
+	if !slices.Contains(sheets, summarySheet) {
+		return fmt.Errorf("summary worksheet %q not found", summarySheet)
+	}
+	return applySummary(book, artists, totalsByArtist)
+}
+
+// writeArtistTotals updates footer, or creates it immediately below lastDetail when footer is zero.
+// It refuses to overwrite a populated or merged slot and writes the calculated totals as numbers.
+func writeArtistTotals(book *excelize.File, sheet string, lastDetail, footer int, totals royaltyAmounts, merges []rowSpan) error {
+	newFooter := footer == 0
+	if newFooter {
+		footer = lastDetail + 1
+	}
+	suffix := strconv.Itoa(footer)
+	if rowInSpans(footer, merges) {
+		return cellError(sheet, "A"+suffix, "%s row requires unmerged cells in A:G", totalsLabel)
+	}
+	if newFooter {
+		for _, col := range "ABCDEFG" {
+			cell := string(col) + suffix
+			// GetCellValue reads the stored value; literalType also catches formulas with empty caches.
+			value, err := book.GetCellValue(sheet, cell, excelize.Options{RawCellValue: true})
+			if err != nil {
+				return cellError(sheet, cell, "read totals slot: %w", err)
+			}
+			if value != "" {
+				return cellError(sheet, cell, "cannot add %s row over existing content; leave A:G blank below the last SKU", totalsLabel)
+			}
+			if _, err := literalType(book, sheet, cell); err != nil {
+				return err
+			}
+		}
+		if lastDetail >= firstRoyaltyRow {
+			for _, col := range royaltyAmountCols {
+				cell := string(col) + suffix
+				// GetCellStyle and SetCellStyle carry the preceding detail row's amount format into the new footer.
+				style, err := book.GetCellStyle(sheet, string(col)+strconv.Itoa(lastDetail))
+				if err != nil {
+					return cellError(sheet, cell, "read preceding amount style: %w", err)
+				}
+				if err := book.SetCellStyle(sheet, cell, cell, style); err != nil {
+					return cellError(sheet, cell, "format total: %w", err)
+				}
+			}
+		}
+	} else {
+		// SetCellValue with nil clears the existing rate cell, including any old formula, without removing its style.
+		if err := book.SetCellValue(sheet, "D"+suffix, nil); err != nil {
+			return cellError(sheet, "D"+suffix, "clear total rate: %w", err)
+		}
+	}
+	// SetCellStr writes the reserved footer label as text, not a formula.
+	if err := book.SetCellStr(sheet, "A"+suffix, totalsLabel); err != nil {
+		return cellError(sheet, "A"+suffix, "write totals label: %w", err)
+	}
+	return writeAmounts(book, sheet, footer, royaltyAmountCols, totals[:])
+}
+
+// writeAmounts writes the values to corresponding columns of row without changing cell styles.
+// It rejects overflow rather than letting Excelize turn a non-finite total into text.
+func writeAmounts(book *excelize.File, sheet string, row int, columns string, amounts []float64) error {
+	suffix := strconv.Itoa(row)
+	for i, amount := range amounts {
+		cell := string(columns[i]) + suffix
+		if math.IsInf(amount, 0) || math.IsNaN(amount) {
+			return cellError(sheet, cell, "amount exceeds numeric range")
+		}
+		// SetCellFloat writes a numeric literal at Excelize's automatic precision and removes old formulas.
+		if err := book.SetCellFloat(sheet, cell, amount, -1, 64); err != nil {
+			return cellError(sheet, cell, "write amount: %w", err)
 		}
 	}
 	return nil
@@ -160,6 +261,16 @@ func applyReport(book *excelize.File, artists []string, report reportData) error
 
 // rowSpan is an inclusive range of worksheet rows touched by a merged area.
 type rowSpan struct{ first, last int }
+
+// rowInSpans reports whether the given row belongs to any of the merged row spans.
+func rowInSpans(row int, spans []rowSpan) bool {
+	for _, span := range spans {
+		if span.first <= row && row <= span.last {
+			return true
+		}
+	}
+	return false
+}
 
 // royaltyMerges identifies rows where merges in A:G would redirect a royalty write to another cell.
 // A3 may be a merge anchor but must not be covered by a merge anchored on an earlier row.
