@@ -21,17 +21,20 @@ type taskResult[T any] struct {
 	err   error
 }
 
-// Run opens the report chooser, checks for updates, and handles window events until it closes.
-// Call Run in a goroutine while app.Main runs on the main thread. Run returns any window error.
+// Run opens the report chooser, prompts for an installable update if found,
+// and returns any window error. Call it in a goroutine while app.Main runs on the main thread.
 func Run() error {
 	// Set Gio's title and dimensions before the first event creates the native window.
 	window := new(app.Window)
-	window.Option(app.Title("Oat Royalty "+update.Version()), app.Size(960, 800), app.MinSize(480, 400))
+	window.Option(app.Title("Oat Royalty"), app.Size(960, 800), app.MinSize(480, 400))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	updates := updatePanel{
-		status:   "Checking GitHub Releases…",
+	updates := updatePrompt{
 		checking: startTask(window, func() (update.Release, error) { return update.Check(ctx) }),
+	}
+	// Keep the download and verification off Gio's event loop so the modal can show progress.
+	startInstall := func(release update.Release) <-chan taskResult[struct{}] {
+		return startTask(window, func() (struct{}, error) { return struct{}{}, update.Install(ctx, release) })
 	}
 
 	var ops op.Ops
@@ -62,30 +65,6 @@ func Run() error {
 				event.Frame(gtx.Ops)
 				continue
 			}
-			if form == nil {
-				if updates.poll(ctx, gtx, window) {
-					restarting = true
-					event.Frame(gtx.Ops)
-					// Keep consuming Gio events: AppKit waits for the app to handle ClosingEvent.
-					go window.Perform(system.ActionClose)
-					continue
-				}
-				if updates.installing == nil {
-					switch {
-					case monthlyButton.Clicked(gtx):
-						mode = monthly
-						form = newForm(mode)
-					case quarterlyButton.Clicked(gtx):
-						mode = quarterly
-						form = newForm(mode)
-					}
-				}
-				if form == nil {
-					layoutReportChooser(gtx, theme, &monthlyButton, &quarterlyButton, &updates)
-					event.Frame(gtx.Ops)
-					continue
-				}
-			}
 			select {
 			case result := <-pending:
 				pending = nil
@@ -105,9 +84,30 @@ func Run() error {
 			default:
 			}
 
+			// Defer the offer until report work or a native file picker has finished.
+			if pending == nil && updates.poll(gtx, startInstall) {
+				restarting = true
+				event.Frame(gtx.Ops)
+				// Keep consuming Gio events: AppKit waits for the app to handle ClosingEvent.
+				go window.Perform(system.ActionClose)
+				continue
+			}
+
 			canBrowse := view != nil && view.Valid()
 			var work func() (string, error)
-			if pending == nil {
+			switch {
+			case pending != nil || updates.release != nil:
+				// No report actions can start while work is pending or the modal is open.
+			case form == nil:
+				switch {
+				case monthlyButton.Clicked(gtx):
+					mode = monthly
+					form = newForm(mode)
+				case quarterlyButton.Clicked(gtx):
+					mode = quarterly
+					form = newForm(mode)
+				}
+			default:
 				form.readEdits(gtx)
 				if picking = form.browseClick(gtx, canBrowse); picking != nil {
 					owner, title, extension := view, picking.label, picking.extension
@@ -127,7 +127,12 @@ func Run() error {
 				}
 			}
 
-			form.layout(gtx, theme, pending != nil || work != nil, canBrowse)
+			updates.layout(gtx, theme, func(gtx layout.Context) layout.Dimensions {
+				if form == nil {
+					return layoutReportChooser(gtx, theme, &monthlyButton, &quarterlyButton)
+				}
+				return form.layout(gtx, theme, pending != nil || work != nil || updates.release != nil, canBrowse)
+			})
 			event.Frame(gtx.Ops)
 			if work != nil {
 				pending = startTask(window, work)
@@ -136,29 +141,17 @@ func Run() error {
 	}
 }
 
-// layoutReportChooser draws the report actions and update panel and returns the chooser's dimensions.
-func layoutReportChooser(gtx layout.Context, theme *material.Theme, monthlyButton, quarterlyButton *widget.Clickable, updates *updatePanel) layout.Dimensions {
+// layoutReportChooser draws the monthly and quarterly buttons and returns the chooser's dimensions.
+func layoutReportChooser(gtx layout.Context, theme *material.Theme, monthlyButton, quarterlyButton *widget.Clickable) layout.Dimensions {
 	// Match the forms' themed viewport so switching screens doesn't change the window background.
 	paint.Fill(gtx.Ops, theme.Bg)
 	return layout.UniformInset(24).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(material.H5(theme, "Choose a royalty report").Layout),
 			layout.Rigid(layout.Spacer{Height: 16}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if updates.installing != nil {
-					gtx = gtx.Disabled()
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(material.Button(theme, monthlyButton, "Generate monthly royalty").Layout),
-					layout.Rigid(layout.Spacer{Height: 12}.Layout),
-					layout.Rigid(material.Button(theme, quarterlyButton, "Generate quarterly").Layout),
-				)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 24}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return updates.layout(gtx, theme)
-				})
-			}),
+			layout.Rigid(material.Button(theme, monthlyButton, "Generate monthly royalty").Layout),
+			layout.Rigid(layout.Spacer{Height: 12}.Layout),
+			layout.Rigid(material.Button(theme, quarterlyButton, "Generate quarterly").Layout),
 		)
 	})
 }

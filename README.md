@@ -13,7 +13,7 @@ Canceling a picker leaves its field unchanged. The app shows the output path or 
 
 ### App updates
 
-The startup screen shows the installed version and checks [GitHub Releases](https://github.com/Fepozopo/oat-royalty/releases) for the latest stable version. You can generate reports while the check runs or when offline. Nothing is installed unless you choose **Install update and restart**.
+At startup, the app checks [GitHub Releases](https://github.com/Fepozopo/oat-royalty/releases). A popup shows your installed version and the new version only when an update is available for your platform. Choose **Download and install** to update and restart, or **Not now** to dismiss the popup until the next launch. You can generate reports while the check runs or when offline.
 
 The updater verifies the release asset's SHA-256 digest before replacing the `.app` or `.exe` in place. Keep the app in a writable folder on a local drive (swap-capable on macOS; use NTFS on Windows), and quit any other copies before updating. Gatekeeper may still block an ad-hoc-signed macOS bundle, and SmartScreen may warn about an unsigned Windows executable.
 
