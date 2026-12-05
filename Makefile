@@ -2,7 +2,7 @@
 GO ?= go
 DIST_DIR ?= dist
 APP_PKG := ./cmd/oat-royalty
-MAC_APP := $(DIST_DIR)/Oat Royalty.app
+MAC_APP := $(DIST_DIR)/oat_royalty.app
 # Keep the linker deployment target in sync with packaging/macos/Info.plist.
 MACOS_MIN := 13.0
 
@@ -28,8 +28,8 @@ windows: windows-arm64 windows-amd64
 windows-arm64 windows-amd64:
 	mkdir -p "$(DIST_DIR)"
 	CGO_ENABLED=0 GOOS=windows GOARCH=$(@:windows-%=%) \
-		$(GO) build -ldflags=-H=windowsgui -o "$(DIST_DIR)/Oat Royalty-$(@:windows-%=%).exe" $(APP_PKG)
+		$(GO) build -ldflags=-H=windowsgui -o "$(DIST_DIR)/oat_royalty-$(@:windows-%=%).exe" $(APP_PKG)
 
 # Archive the signed .app as a bundle so it can be unpacked and launched in Finder.
 package-darwin: darwin-arm64
-	ditto -c -k --keepParent "$(MAC_APP)" "$(DIST_DIR)/Oat Royalty-darwin-arm64.zip"
+	ditto -c -k --keepParent "$(MAC_APP)" "$(DIST_DIR)/oat_royalty-darwin-arm64.zip"
