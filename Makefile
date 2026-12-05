@@ -3,6 +3,8 @@ GO ?= go
 DIST_DIR ?= dist
 APP_PKG := ./cmd/oat-royalty
 MAC_APP := $(DIST_DIR)/oat_royalty.app
+# Read the same version the Go executable embeds.
+VERSION := $(shell cat internal/update/VERSION)
 # Keep the linker deployment target in sync with packaging/macos/Info.plist.
 MACOS_MIN := 13.0
 
@@ -15,6 +17,7 @@ all: darwin-arm64 windows
 darwin-arm64:
 	mkdir -p "$(MAC_APP)/Contents/MacOS"
 	cp packaging/macos/Info.plist "$(MAC_APP)/Contents/Info.plist"
+	plutil -insert CFBundleShortVersionString -string "$(VERSION)" "$(MAC_APP)/Contents/Info.plist"
 	CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 \
 		CGO_CFLAGS=-mmacosx-version-min=$(MACOS_MIN) CGO_LDFLAGS=-mmacosx-version-min=$(MACOS_MIN) \
 		$(GO) build -o "$(MAC_APP)/Contents/MacOS/oat-royalty" $(APP_PKG)
@@ -32,4 +35,4 @@ windows-arm64 windows-amd64:
 
 # Archive the signed .app as a bundle so it can be unpacked and launched in Finder.
 package-darwin: darwin-arm64
-	ditto -c -k --keepParent "$(MAC_APP)" "$(DIST_DIR)/oat_royalty-darwin-arm64.zip"
+	ditto -c -k --norsrc --keepParent "$(MAC_APP)" "$(DIST_DIR)/oat_royalty-darwin-arm64.zip"

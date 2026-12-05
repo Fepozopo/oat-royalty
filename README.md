@@ -11,6 +11,12 @@ Double-click **oat_royalty.app** on Apple silicon or the `.exe` for your Windows
 
 Canceling a picker leaves its field unchanged. The app shows the output path or an error in the same window.
 
+### App updates
+
+The startup screen shows the installed version and checks [GitHub Releases](https://github.com/Fepozopo/oat-royalty/releases) for the latest stable version. You can generate reports while the check runs or when offline. Nothing is installed unless you choose **Install update and restart**.
+
+The updater verifies the release asset's SHA-256 digest before replacing the `.app` or `.exe` in place. Keep the app in a writable folder on a local drive (swap-capable on macOS; use NTFS on Windows), and quit any other copies before updating. Gatekeeper may still block an ad-hoc-signed macOS bundle, and SmartScreen may warn about an unsigned Windows executable.
+
 The app never modifies the inputs or replaces a file that already has the output name. Output publication requires a destination supporting hard links, such as local APFS or NTFS. If a network, removable, or synced folder cannot publish the file, try a local folder with a copy of the template.
 
 ## Quarterly workbook rules
@@ -51,6 +57,12 @@ The standalone executables can be cross-built with no C compiler. Target Windows
 
 Distribute the correct `.exe` as-is or in a ZIP. `-H=windowsgui` sets the PE GUI subsystem; during use, the executable calls Windows dialogs directly, not PowerShell or Command Prompt. Unsigned downloads may trigger Windows SmartScreen.
 
+### Publish a release manually
+
+1. Set [`internal/update/VERSION`](internal/update/VERSION) to the release's `MAJOR.MINOR.PATCH` version, for example `0.1.0`. Commit it and tag that commit `v0.1.0`. The build embeds this version, and the macOS packaging target also writes it into the bundle metadata.
+2. Build the tagged source on Apple silicon with `make package-darwin windows`. In GitHub repository settings, enable [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) before publishing.
+3. Create a draft release for the tag and attach `oat_royalty-darwin-arm64.zip`, `oat_royalty-arm64.exe`, and `oat_royalty-amd64.exe` from `dist/` without renaming them. Publish it as the latest stable release. GitHub supplies each asset's SHA-256 digest; no separate checksum or release-signing key is needed.
+
 ## Change the Sage format
 
 [`internal/royalty/sage.go`](internal/royalty/sage.go) owns the exported sheet name, detail columns, period grammar, and conversion to `reportData` (a period plus a `map[string]float64` of sales). For a replacement Sage export, change that reader and its fixture tests. The royalty calculations in [`internal/royalty/royalty.go`](internal/royalty/royalty.go) use that map and don’t depend on Sage’s layout. Both workbooks are opened once; the processed copy is written once.
@@ -59,6 +71,7 @@ Distribute the correct `.exe` as-is or in a ZIP. `-H=windowsgui` sets the PE GUI
 
 - [`cmd/oat-royalty`](cmd/oat-royalty) starts Gio and handles process exit.
 - [`internal/desktop`](internal/desktop) owns the Gio window, form, native file pickers, and UI tests.
+- [`internal/update`](internal/update) owns the embedded version, GitHub release check, and platform installers.
 - [`internal/royalty`](internal/royalty) generates workbooks without depending on the desktop UI.
 
 ## Tests and limitations

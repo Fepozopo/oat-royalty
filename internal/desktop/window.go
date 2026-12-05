@@ -2,35 +2,46 @@
 package desktop
 
 import (
+	"context"
+
 	"gioui.org/app"
+	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/Fepozopo/oat-royalty/internal/royalty"
+	"github.com/Fepozopo/oat-royalty/internal/update"
 )
 
-// taskResult holds the selected input or generated workbook path, or the error that prevented it.
-type taskResult struct {
-	path string
-	err  error
+// taskResult holds a background task's value and any error that prevented completion.
+type taskResult[T any] struct {
+	value T
+	err   error
 }
 
-// Run opens the report chooser and handles the selected form's events until the window closes.
+// Run opens the report chooser, checks for updates, and handles window events until it closes.
 // Call Run in a goroutine while app.Main runs on the main thread. Run returns any window error.
 func Run() error {
 	// Set Gio's title and dimensions before the first event creates the native window.
 	window := new(app.Window)
-	window.Option(app.Title("Oat Royalty"), app.Size(680, 500), app.MinSize(480, 400))
+	window.Option(app.Title("Oat Royalty "+update.Version()), app.Size(680, 500), app.MinSize(480, 400))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	updates := updatePanel{
+		status:   "Checking GitHub Releases…",
+		checking: startTask(window, func() (update.Release, error) { return update.Check(ctx) }),
+	}
 
 	var ops op.Ops
 	var view app.ViewEvent
-	var pending <-chan taskResult
+	var pending <-chan taskResult[string]
 	var picking *fileField
 	var monthlyButton, quarterlyButton widget.Clickable
 	var mode reportMode
 	var form *royaltyForm
+	var restarting bool
 	// Gio gives each window its own theme and text shaper for laying out widgets.
 	theme := material.NewTheme()
 
@@ -41,24 +52,39 @@ func Run() error {
 		case app.ViewEvent:
 			view = event
 		case *app.ClosingEvent:
-			if pending != nil {
-				// Don't interrupt workbook publication or tear down the native picker's owner.
+			if pending != nil || updates.installing != nil {
+				// Keep the app alive until a picker, workbook, or replacement operation is safe to finish.
 				event.Abort()
 			}
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, event)
+			if restarting {
+				event.Frame(gtx.Ops)
+				continue
+			}
 			if form == nil {
-				switch {
-				case monthlyButton.Clicked(gtx):
-					mode = monthly
-				case quarterlyButton.Clicked(gtx):
-					mode = quarterly
-				default:
-					layoutReportChooser(gtx, theme, &monthlyButton, &quarterlyButton)
+				if updates.poll(ctx, gtx, window) {
+					restarting = true
+					event.Frame(gtx.Ops)
+					// Keep consuming Gio events: AppKit waits for the app to handle ClosingEvent.
+					go window.Perform(system.ActionClose)
+					continue
+				}
+				if updates.installing == nil {
+					switch {
+					case monthlyButton.Clicked(gtx):
+						mode = monthly
+						form = newForm(mode)
+					case quarterlyButton.Clicked(gtx):
+						mode = quarterly
+						form = newForm(mode)
+					}
+				}
+				if form == nil {
+					layoutReportChooser(gtx, theme, &monthlyButton, &quarterlyButton, &updates)
 					event.Frame(gtx.Ops)
 					continue
 				}
-				form = newForm(mode)
 			}
 			select {
 			case result := <-pending:
@@ -66,15 +92,15 @@ func Run() error {
 				if picking != nil {
 					if result.err != nil {
 						form.status = "Could not open the file picker (" + picking.label + "): " + result.err.Error()
-					} else if result.path != "" {
-						picking.path.SetText(result.path)
+					} else if result.value != "" {
+						picking.path.SetText(result.value)
 						form.status = ""
 					}
 					picking = nil
 				} else if result.err != nil {
 					form.status = "Report not generated: " + result.err.Error()
 				} else {
-					form.status = "Report saved to:\n" + result.path
+					form.status = "Report saved to:\n" + result.value
 				}
 			default:
 			}
@@ -110,27 +136,39 @@ func Run() error {
 	}
 }
 
-// layoutReportChooser draws the two startup actions and returns the dimensions of the chooser.
-func layoutReportChooser(gtx layout.Context, theme *material.Theme, monthlyButton, quarterlyButton *widget.Clickable) layout.Dimensions {
+// layoutReportChooser draws the report actions and update panel and returns the chooser's dimensions.
+func layoutReportChooser(gtx layout.Context, theme *material.Theme, monthlyButton, quarterlyButton *widget.Clickable, updates *updatePanel) layout.Dimensions {
 	// Match the forms' themed viewport so switching screens doesn't change the window background.
 	paint.Fill(gtx.Ops, theme.Bg)
 	return layout.UniformInset(24).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(material.H5(theme, "Choose a royalty report").Layout),
 			layout.Rigid(layout.Spacer{Height: 16}.Layout),
-			layout.Rigid(material.Button(theme, monthlyButton, "Generate monthly royalty").Layout),
-			layout.Rigid(layout.Spacer{Height: 12}.Layout),
-			layout.Rigid(material.Button(theme, quarterlyButton, "Generate quarterly").Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if updates.installing != nil {
+					gtx = gtx.Disabled()
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(material.Button(theme, monthlyButton, "Generate monthly royalty").Layout),
+					layout.Rigid(layout.Spacer{Height: 12}.Layout),
+					layout.Rigid(material.Button(theme, quarterlyButton, "Generate quarterly").Layout),
+				)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 24}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return updates.layout(gtx, theme)
+				})
+			}),
 		)
 	})
 }
 
-// startTask runs a picker or workbook job off the form's event loop and returns its one-shot result.
-func startTask(window *app.Window, work func() (string, error)) <-chan taskResult {
-	result := make(chan taskResult, 1)
+// startTask runs work off the window's event loop and returns its one-shot result.
+func startTask[T any](window *app.Window, work func() (T, error)) <-chan taskResult[T] {
+	result := make(chan taskResult[T], 1)
 	go func() {
-		path, err := work()
-		result <- taskResult{path: path, err: err}
+		value, err := work()
+		result <- taskResult[T]{value: value, err: err}
 		// Request a Gio frame to display the result even if there is no user input.
 		window.Invalidate()
 	}()
