@@ -26,7 +26,7 @@ type taskResult[T any] struct {
 func Run() error {
 	// Set Gio's title and dimensions before the first event creates the native window.
 	window := new(app.Window)
-	window.Option(app.Title("Oat Royalty "+update.Version()), app.Size(680, 500), app.MinSize(480, 400))
+	window.Option(app.Title("Oat Royalty "+update.Version()), app.Size(1360, 1000), app.MinSize(480, 400))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	updates := updatePanel{
