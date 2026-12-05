@@ -1,4 +1,4 @@
-// Package royalty generates a monthly royalty workbook without modifying its inputs.
+// Package royalty generates monthly and quarterly royalty workbooks without modifying their inputs.
 package royalty
 
 import (

@@ -1,16 +1,24 @@
 # Oat Royalty
 
-A double-click desktop app that updates a royalty workbook from a monthly Sage 100 report. It uses a Gio window and native file pickers; it does not start a terminal or a shell.
+A double-click desktop app that updates a royalty workbook from a monthly Sage 100 report or combines three monthly royalty workbooks into a quarterly report. It uses a Gio window and native file pickers; it does not start a terminal or a shell.
 
 ## Run it
 
-1. Double-click **oat_royalty.app** on Apple silicon or the `.exe` for your Windows architecture.
-2. Enter or browse for the UTF-8 artist text file (`.txt`), the previous royalty report (`.xlsx`), and the current Sage report (`.xlsx`) in any order. Canceling a picker leaves its field unchanged.
-3. Click **Generate Report** once all three paths are filled in. The app shows the output path or an error in the same window. The report is saved beside the previous royalty report and named for the Sage report month, for example **September 2026 Royalty.xlsx**.
+Double-click **oat_royalty.app** on Apple silicon or the `.exe` for your Windows architecture, then choose a report:
+
+- **Generate monthly royalty:** Enter or browse for the UTF-8 artist text file (`.txt`), the previous royalty report (`.xlsx`), and the current Sage report (`.xlsx`). Click **Generate Report**. The report is saved beside the previous royalty report and named for the Sage report month, for example **September 2026 Royalty.xlsx**.
+- **Generate quarterly:** Enter or browse for three monthly royalty workbooks (`.xlsx`) in chronological order, then click **Generate Quarterly**. Use a complete calendar quarter, for example July, August, and September 2026. The app checks the invoice dates inside the workbooks, not the filenames. The report is saved beside **Month 1**, for example **Oatmeal Q3 2026 Royalty Report.xlsx**.
+
+Canceling a picker leaves its field unchanged. The app shows the output path or an error in the same window.
 
 The app never modifies the inputs or replaces a file that already has the output name. Output publication requires a destination supporting hard links, such as local APFS or NTFS. If a network, removable, or synced folder cannot publish the file, try a local folder with a copy of the template.
 
-## Workbook rules
+## Quarterly workbook rules
+
+- Each artist gets one uppercase tab containing the original monthly tables in order, with two blank rows between tables. If an artist has no tab for a month, that table is skipped and the quarterly summary reports `$0.00` for that month.
+- The last tab, `SUMMARY`, lists each artist's monthly royalties due, their quarterly total, and the grand total. It uses the amount due in column `F` of each artist's `TOTALS` row. If that total is missing, it sums the existing column `F` amounts on the artist's SKU rows. The summary contains numbers, not formulas.
+
+## Monthly workbook rules
 
 - The roster contains one exact worksheet name per line. UTF-8 BOM, CRLF, and LF are accepted. Blank lines are ignored; duplicate names and missing sheets are errors.
 - The custom Sage export uses `Sheet1!B1` for `Invoices Dated M/D/YYYY to M/D/YYYY`. The dates must cover one full calendar month. The original label is copied to `A3` on each listed sheet. The previous Sage export layout is no longer supported.
@@ -55,9 +63,5 @@ Distribute the correct `.exe` as-is or in a ZIP. `-H=windowsgui` sets the PE GUI
 
 ## Tests and limitations
 
-- Run `go test ./...` on macOS with Cgo or on Windows. The UI test checks the Generate Report button without opening a window, and processing tests use generated workbooks. The processing tests can also run on a headless Go environment with `go test ./internal/royalty`.
-- The historical August/September run with the previous Sage layout verified all 368 calculation rows, including three sales the legacy cursor skipped. File inspection verified cell styles, merged ranges, and print-setting package entries. Excelize does not guarantee identical round-tripping for every Excel feature.
+- Run `go test ./...` on macOS with Cgo or on Windows. The UI test checks both forms' generate buttons without opening a window, and processing tests use generated workbooks. The processing tests can also run on a headless Go environment with `go test ./internal/royalty`.
 - Windows builds can be cross-compiled, but have not been run on Windows. Microsoft Excel was unavailable for visual and print checks.
-- On the historical workbook pair (15 artist sheets, 2,184 Sage SKU rows), median end-to-end processing time over five local runs was **0.24 s in Go vs. 18.59 s in Python** on an M4 Max. This excludes dialogs, build and interpreter startup, and fixture copying. It measures the complete processors on this sample, not the SKU lookup in isolation.
-
-See [the legacy and sample audit](docs/legacy-behavior.md) for source findings and compatibility details.

@@ -91,7 +91,7 @@ func readSage(path string) (reportData, error) {
 	return reportData{sales: sales, label: label, month: month}, nil
 }
 
-// parsePeriod returns the first day of the full calendar month in the Sage invoice range.
+// parsePeriod returns the first day of the full calendar month in a Sage or royalty invoice label.
 func parsePeriod(label string) (time.Time, error) {
 	match := invoicePeriod.FindStringSubmatch(strings.TrimSpace(label))
 	if match == nil {

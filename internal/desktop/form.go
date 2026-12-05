@@ -17,6 +17,14 @@ const (
 	inputCount
 )
 
+// reportMode identifies which report the user selected on the home screen.
+type reportMode int
+
+const (
+	monthly reportMode = iota
+	quarterly
+)
+
 // inputPaths holds an immutable snapshot of the form's paths in workbook processor order.
 type inputPaths [inputCount]string
 
@@ -65,24 +73,34 @@ func (f *fileField) layout(gtx layout.Context, theme *material.Theme, canBrowse 
 	})
 }
 
-// royaltyForm holds the input widgets and the selectable status text for one window.
+// royaltyForm holds one report screen's labels, file widgets, and selectable status text.
 type royaltyForm struct {
 	fields     [inputCount]fileField
 	generate   widget.Clickable
 	list       layout.List
+	heading    string
+	action     string
 	status     string
 	statusText widget.Selectable
 }
 
-// newForm returns an empty file-selection form with the three required inputs.
-func newForm() *royaltyForm {
-	f := &royaltyForm{
-		fields: [inputCount]fileField{
+// newForm returns an empty form with the three file fields for the chosen report mode.
+func newForm(mode reportMode) *royaltyForm {
+	f := &royaltyForm{list: layout.List{Axis: layout.Vertical}}
+	if mode == quarterly {
+		f.heading, f.action = "Generate a quarterly royalty report", "Generate Quarterly"
+		f.fields = [inputCount]fileField{
+			{label: "Month 1", extension: "xlsx"},
+			{label: "Month 2", extension: "xlsx"},
+			{label: "Month 3", extension: "xlsx"},
+		}
+	} else {
+		f.heading, f.action = "Generate a royalty report", "Generate Report"
+		f.fields = [inputCount]fileField{
 			artistFile:     {label: "Artist text file", extension: "txt"},
 			previousReport: {label: "Previous royalty report", extension: "xlsx"},
 			sageReport:     {label: "Current Sage report", extension: "xlsx"},
-		},
-		list: layout.List{Axis: layout.Vertical},
+		}
 	}
 	for i := range f.fields {
 		f.fields[i].path.SingleLine = true
@@ -90,7 +108,7 @@ func newForm() *royaltyForm {
 	return f
 }
 
-// readEdits applies pending Gio editor events before Generate Report can snapshot the inputs.
+// readEdits applies pending Gio editor events before generation can snapshot the inputs.
 func (f *royaltyForm) readEdits(gtx layout.Context) {
 	for i := range f.fields {
 		for {
@@ -139,12 +157,12 @@ func (f *royaltyForm) layout(gtx layout.Context, theme *material.Theme, busy, ca
 		return f.list.Layout(gtx, status+1, func(gtx layout.Context, row int) layout.Dimensions {
 			switch row {
 			case heading:
-				return layout.Inset{Bottom: 16}.Layout(gtx, material.H5(theme, "Generate a royalty report").Layout)
+				return layout.Inset{Bottom: 16}.Layout(gtx, material.H5(theme, f.heading).Layout)
 			case action:
 				if busy || !f.inputs().ready() {
 					gtx = gtx.Disabled()
 				}
-				return layout.W.Layout(gtx, material.Button(theme, &f.generate, "Generate Report").Layout)
+				return layout.W.Layout(gtx, material.Button(theme, &f.generate, f.action).Layout)
 			case status:
 				if f.status == "" {
 					return layout.Dimensions{}

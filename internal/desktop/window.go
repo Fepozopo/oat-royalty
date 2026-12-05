@@ -1,9 +1,12 @@
-// Package desktop provides the Gio window and native file pickers for generating royalty reports.
+// Package desktop provides the Gio window and native file pickers for monthly and quarterly royalty reports.
 package desktop
 
 import (
 	"gioui.org/app"
+	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/paint"
+	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/Fepozopo/oat-royalty/internal/royalty"
 )
@@ -14,7 +17,7 @@ type taskResult struct {
 	err  error
 }
 
-// Run opens the royalty report window and handles its events until it closes.
+// Run opens the report chooser and handles the selected form's events until the window closes.
 // Call Run in a goroutine while app.Main runs on the main thread. Run returns any window error.
 func Run() error {
 	// Set Gio's title and dimensions before the first event creates the native window.
@@ -25,7 +28,9 @@ func Run() error {
 	var view app.ViewEvent
 	var pending <-chan taskResult
 	var picking *fileField
-	form := newForm()
+	var monthlyButton, quarterlyButton widget.Clickable
+	var mode reportMode
+	var form *royaltyForm
 	// Gio gives each window its own theme and text shaper for laying out widgets.
 	theme := material.NewTheme()
 
@@ -42,6 +47,19 @@ func Run() error {
 			}
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, event)
+			if form == nil {
+				switch {
+				case monthlyButton.Clicked(gtx):
+					mode = monthly
+				case quarterlyButton.Clicked(gtx):
+					mode = quarterly
+				default:
+					layoutReportChooser(gtx, theme, &monthlyButton, &quarterlyButton)
+					event.Frame(gtx.Ops)
+					continue
+				}
+				form = newForm(mode)
+			}
 			select {
 			case result := <-pending:
 				pending = nil
@@ -75,6 +93,9 @@ func Run() error {
 				} else if inputs := form.inputs(); form.generate.Clicked(gtx) && inputs.ready() {
 					form.status = "Generating report…"
 					work = func() (string, error) {
+						if mode == quarterly {
+							return royalty.GenerateQuarterly(inputs[0], inputs[1], inputs[2])
+						}
 						return royalty.Generate(inputs[artistFile], inputs[previousReport], inputs[sageReport])
 					}
 				}
@@ -87,6 +108,21 @@ func Run() error {
 			}
 		}
 	}
+}
+
+// layoutReportChooser draws the two startup actions and returns the dimensions of the chooser.
+func layoutReportChooser(gtx layout.Context, theme *material.Theme, monthlyButton, quarterlyButton *widget.Clickable) layout.Dimensions {
+	// Match the forms' themed viewport so switching screens doesn't change the window background.
+	paint.Fill(gtx.Ops, theme.Bg)
+	return layout.UniformInset(24).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(material.H5(theme, "Choose a royalty report").Layout),
+			layout.Rigid(layout.Spacer{Height: 16}.Layout),
+			layout.Rigid(material.Button(theme, monthlyButton, "Generate monthly royalty").Layout),
+			layout.Rigid(layout.Spacer{Height: 12}.Layout),
+			layout.Rigid(material.Button(theme, quarterlyButton, "Generate quarterly").Layout),
+		)
+	})
 }
 
 // startTask runs a picker or workbook job off the form's event loop and returns its one-shot result.

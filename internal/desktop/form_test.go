@@ -12,11 +12,12 @@ import (
 	"gioui.org/widget/material"
 )
 
-// TestGenerateReportButton verifies the visible action requires all three files and is disabled during work.
+// TestGenerateReportButton verifies the monthly and quarterly actions require all three files and are disabled during work.
 func TestGenerateReportButton(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		paths    [3]string
+		mode     reportMode
 		busy     bool
 		disabled bool
 	}{
@@ -26,9 +27,11 @@ func TestGenerateReportButton(t *testing.T) {
 		{name: "blank Sage report", paths: [3]string{"artists.txt", "previous.xlsx", " "}, disabled: true},
 		{name: "all paths present", paths: [3]string{"artists.txt", "previous.xlsx", "current.xlsx"}},
 		{name: "work in progress", paths: [3]string{"artists.txt", "previous.xlsx", "current.xlsx"}, busy: true, disabled: true},
+		{name: "missing quarter month", mode: quarterly, paths: [3]string{"july.xlsx", "", "september.xlsx"}, disabled: true},
+		{name: "all quarter months present", mode: quarterly, paths: [3]string{"july.xlsx", "august.xlsx", "september.xlsx"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			form := newForm()
+			form := newForm(tc.mode)
 			for i, path := range tc.paths {
 				form.fields[i].path.SetText(path)
 			}
@@ -44,8 +47,12 @@ func TestGenerateReportButton(t *testing.T) {
 			// Gio keeps the visible label in the semantic tree but omits the interactive button when disabled.
 			router.Frame(&ops)
 			nodes := router.AppendSemantics(nil)
+			action := "Generate Report"
+			if tc.mode == quarterly {
+				action = "Generate Quarterly"
+			}
 			for _, label := range nodes {
-				if label.Desc.Label != "Generate Report" {
+				if label.Desc.Label != action {
 					continue
 				}
 				active := false
@@ -56,11 +63,11 @@ func TestGenerateReportButton(t *testing.T) {
 					}
 				}
 				if want := !tc.disabled; active != want {
-					t.Errorf("for paths %q and busy=%t, Generate Report active=%t; want %t", tc.paths, tc.busy, active, want)
+					t.Errorf("for paths %q and busy=%t, %q active=%t; want %t", tc.paths, tc.busy, action, active, want)
 				}
 				return
 			}
-			t.Fatalf("for paths %q and busy=%t, Generate Report is missing; want a visible button", tc.paths, tc.busy)
+			t.Fatalf("for paths %q and busy=%t, %q is missing; want a visible button", tc.paths, tc.busy, action)
 		})
 	}
 }
