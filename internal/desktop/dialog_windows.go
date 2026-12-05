@@ -2,15 +2,16 @@ package desktop
 
 import (
 	"fmt"
-	"syscall"
 	"unicode/utf16"
 	"unsafe"
 
 	"gioui.org/app"
+	"golang.org/x/sys/windows"
 )
 
 var (
-	commonDialogs = syscall.NewLazyDLL("comdlg32.dll")
+	// Restrict lookup to the Windows system directory, not application or working directories.
+	commonDialogs = windows.NewLazySystemDLL("comdlg32.dll")
 	openDialog    = commonDialogs.NewProc("GetOpenFileNameW")
 	dialogError   = commonDialogs.NewProc("CommDlgExtendedError")
 )
@@ -19,8 +20,8 @@ var (
 // The fields must follow the Win32 ABI rather than Go's usual struct packing preferences.
 type openFileName struct {
 	size             uint32
-	owner            syscall.Handle
-	instance         syscall.Handle
+	owner            windows.Handle
+	instance         windows.Handle
 	filter           *uint16
 	customFilter     *uint16
 	maxCustomFilter  uint32
@@ -54,7 +55,8 @@ func selectFile(view app.ViewEvent, title, extension string) (string, error) {
 		explorer      = 0x00080000
 		maxPath       = 32768 // Buffer for a Windows extended-length path, including its terminator.
 	)
-	label, err := syscall.UTF16PtrFromString(title)
+	// Windows expects a NUL-terminated UTF-16 title.
+	label, err := windows.UTF16PtrFromString(title)
 	if err != nil {
 		return "", err
 	}
@@ -64,7 +66,7 @@ func selectFile(view app.ViewEvent, title, extension string) (string, error) {
 	file := make([]uint16, maxPath)
 	params := openFileName{
 		size:        uint32(unsafe.Sizeof(openFileName{})),
-		owner:       syscall.Handle(view.(app.Win32ViewEvent).HWND),
+		owner:       windows.Handle(view.(app.Win32ViewEvent).HWND),
 		filter:      &filter[0],
 		filterIndex: 1,
 		file:        &file[0],
@@ -75,7 +77,7 @@ func selectFile(view app.ViewEvent, title, extension string) (string, error) {
 	// GetOpenFileNameW fills the UTF-16 path in the caller-owned buffer; it starts no shell or console.
 	ok, _, _ := openDialog.Call(uintptr(unsafe.Pointer(&params)))
 	if ok != 0 {
-		return syscall.UTF16ToString(file), nil
+		return windows.UTF16ToString(file), nil
 	}
 	// CommDlgExtendedError distinguishes cancellation (zero) from a failure to show or use the picker.
 	code, _, _ := dialogError.Call()
