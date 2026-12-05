@@ -17,7 +17,7 @@ The startup screen shows the installed version and checks [GitHub Releases](http
 
 The updater verifies the release asset's SHA-256 digest before replacing the `.app` or `.exe` in place. Keep the app in a writable folder on a local drive (swap-capable on macOS; use NTFS on Windows), and quit any other copies before updating. Gatekeeper may still block an ad-hoc-signed macOS bundle, and SmartScreen may warn about an unsigned Windows executable.
 
-On Windows, if the app is still running 5 seconds after the updater starts waiting, the updater asks whether to force quit and continue. **Cancel** is the default and leaves the installed executable unchanged.
+On Windows, the updater gives the app 5 seconds to close normally. If it is still running, the updater force quits it automatically and waits for it to exit before replacing the executable.
 
 The app never modifies the inputs or replaces a file that already has the output name. Output publication requires a destination supporting hard links, such as local APFS or NTFS. If a network, removable, or synced folder cannot publish the file, try a local folder with a copy of the template.
 

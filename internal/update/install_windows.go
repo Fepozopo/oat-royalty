@@ -45,7 +45,7 @@ func Install(ctx context.Context, release Release) error {
 		return fmt.Errorf("start updater: %w", err)
 	}
 	go func() {
-		// If the old app is still alive after cancellation, it can delete the now-unlocked helper.
+		// If the helper fails before the old app exits, the app can delete the now-unlocked helper.
 		if _, err := process.Wait(); err == nil {
 			os.RemoveAll(dir)
 		}
@@ -157,25 +157,23 @@ func waitForExit(arg, mode string) (bool, error) {
 	handle := windows.Handle(n)
 	defer windows.CloseHandle(handle)
 	if mode == applyMode {
-		return waitForAppExit(handle, shutdownGraceMS, confirmForceQuit)
+		return waitForAppExit(handle, shutdownGraceMS)
 	}
 	return processExited(handle, windows.INFINITE)
 }
 
-// waitForAppExit gives the app timeoutMS to exit, then asks confirm before terminating it.
-// It returns true only after Windows has signaled that the process is gone.
-func waitForAppExit(handle windows.Handle, timeoutMS uint32, confirm func() (bool, error)) (bool, error) {
+// waitForAppExit waits up to timeoutMS for the app process identified by handle,
+// then terminates it automatically if it is still running. It returns true only
+// after Windows signals that the process has exited, or an error if shutdown fails.
+func waitForAppExit(handle windows.Handle, timeoutMS uint32) (bool, error) {
 	exited, err := processExited(handle, timeoutMS)
 	if exited || err != nil {
 		return exited, err
 	}
-	confirmed, err := confirm()
-	if !confirmed || err != nil {
-		return false, err
-	}
+	const forcedExitCode = 1
 	// TerminateProcess only initiates termination; Windows may still be releasing the executable.
-	if err := windows.TerminateProcess(handle, 1); err != nil {
-		// The app may have finished its normal shutdown while the prompt was open.
+	if err := windows.TerminateProcess(handle, forcedExitCode); err != nil {
+		// The app may have exited on its own between the timeout and the termination request.
 		if exited, _ := processExited(handle, 0); exited {
 			return true, nil
 		}
@@ -202,20 +200,6 @@ func processExited(handle windows.Handle, timeoutMS uint32) (bool, error) {
 	default:
 		return false, fmt.Errorf("unexpected updater wait status %d", status)
 	}
-}
-
-// confirmForceQuit asks for explicit approval to force quit and install. Cancel is the default.
-func confirmForceQuit() (bool, error) {
-	const idOK = 1 // Win32 MessageBox result for the OK button.
-	message := fmt.Sprintf("Oat Royalty did not exit within %d seconds.\n\nSelect OK to force quit and install the update, or Cancel to leave the installed app unchanged.", shutdownGraceMS/1000)
-	text, _ := windows.UTF16PtrFromString(message)
-	caption, _ := windows.UTF16PtrFromString(updateCaption)
-	// The helper owns no Gio window and may be prompting while the old window is unresponsive.
-	choice, err := windows.MessageBox(0, text, caption, windows.MB_OKCANCEL|windows.MB_DEFBUTTON2|windows.MB_ICONWARNING|windows.MB_SETFOREGROUND)
-	if err != nil {
-		return false, fmt.Errorf("show force-quit prompt: %w", err)
-	}
-	return choice == idOK, nil
 }
 
 // replaceExecutable renames the verified file over the installed one without a copy/delete fallback.
