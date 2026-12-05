@@ -39,7 +39,7 @@ func TestGenerateReportButton(t *testing.T) {
 			if tc.mode == quarterly {
 				action = "Generate Quarterly"
 			}
-			assertReportButton(t, form, tc.busy, action, !tc.disabled)
+			assertReportButton(t, form, tc.busy, action, true, !tc.disabled)
 		})
 	}
 }
@@ -57,14 +57,37 @@ func TestBackToReportsButton(t *testing.T) {
 		{name: "quarterly busy", mode: quarterly, busy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assertReportButton(t, newForm(tc.mode), tc.busy, "Back to reports", !tc.busy)
+			assertReportButton(t, newForm(tc.mode), tc.busy, "Back to reports", true, !tc.busy)
 		})
 	}
 }
 
-// assertReportButton checks that the named button is visible and matches the expected interactive state.
+// TestSavedReportButtons checks that successful saves expose both actions and that busy forms disable them.
+func TestSavedReportButtons(t *testing.T) {
+	const path = "/reports/Oatmeal Q3 2026 Royalty Report.xlsx"
+	for _, tc := range []struct {
+		name, path, status            string
+		busy, wantVisible, wantActive bool
+	}{
+		{name: "no report"},
+		{name: "generation failed", status: "Report not generated: output already exists"},
+		{name: "report saved", path: path, wantVisible: true, wantActive: true},
+		{name: "opening report", path: path, busy: true, wantVisible: true},
+		{name: "open failed", path: path, status: "Could not open the report: no default app", wantVisible: true, wantActive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			form := newForm(quarterly)
+			form.savedPath, form.status = tc.path, tc.status
+			for _, action := range []string{"Open report", "Show in folder"} {
+				assertReportButton(t, form, tc.busy, action, tc.wantVisible, tc.wantActive)
+			}
+		})
+	}
+}
+
+// assertReportButton checks whether the named button is visible and interactive as expected.
 // busy renders the form as if work or an update prompt were blocking input.
-func assertReportButton(t *testing.T, form *royaltyForm, busy bool, name string, wantActive bool) {
+func assertReportButton(t *testing.T, form *royaltyForm, busy bool, name string, wantVisible, wantActive bool) {
 	t.Helper()
 	var ops op.Ops
 	var router input.Router
@@ -78,21 +101,22 @@ func assertReportButton(t *testing.T, form *royaltyForm, busy bool, name string,
 	// Gio keeps the visible label in the semantic tree but omits the interactive button when disabled.
 	router.Frame(&ops)
 	nodes := router.AppendSemantics(nil)
+	visible, active := false, false
 	for _, label := range nodes {
 		if label.Desc.Label != name {
 			continue
 		}
-		active := false
+		visible = true
 		for _, parent := range nodes {
 			if parent.ID == label.ParentID {
 				active = parent.Desc.Class == semantic.Button && parent.Desc.Gestures&input.ClickGesture != 0 && !parent.Desc.Disabled
 				break
 			}
 		}
-		if active != wantActive {
-			t.Errorf("for paths %q and busy=%t, %q active=%t; want %t", form.inputs(), busy, name, active, wantActive)
-		}
-		return
+		break
 	}
-	t.Fatalf("for paths %q and busy=%t, %q is missing; want a visible button", form.inputs(), busy, name)
+	if visible != wantVisible || active != wantActive {
+		t.Errorf("for paths %q, saved path %q, and busy=%t, %q visible=%t, active=%t; want visible=%t, active=%t",
+			form.inputs(), form.savedPath, busy, name, visible, active, wantVisible, wantActive)
+	}
 }

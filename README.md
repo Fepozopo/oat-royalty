@@ -9,9 +9,9 @@ Double-click **oat_royalty.app** on Apple silicon or the `.exe` for your Windows
 - **Generate monthly royalty:** Enter or browse for the UTF-8 artist text file (`.txt`), the previous royalty report (`.xlsx`), and the current Sage report (`.xlsx`). Click **Generate Report**. The report is saved beside the previous royalty report and named for the Sage report month, for example **September 2026 Royalty.xlsx**.
 - **Generate quarterly:** Enter or browse for three monthly royalty workbooks (`.xlsx`) in any order, then click **Generate Quarterly**. Use one workbook per month of a complete calendar quarter, for example July, August, and September 2026. The app sorts by the invoice dates inside the workbooks, not their filenames. It saves the report beside the earliest month's workbook, for example **Oatmeal Q3 2026 Royalty Report.xlsx**.
 
-Click **Back to reports** to return to the report chooser. Selecting a report again starts a fresh form and does not affect files already saved. Back is unavailable while a file picker is open or a report is generating.
+Click **Back to reports** to return to the report chooser. Selecting a report again starts a fresh form and does not affect files already saved. Back is unavailable while a file picker is open or a report action is in progress.
 
-Canceling a picker leaves its field unchanged. The app shows the output path or an error in the same window.
+Canceling a picker leaves its field unchanged. After a successful save, click **Open report** to open the workbook in your default spreadsheet app or **Show in folder** to select it in Finder or File Explorer. The output path stays visible if either action fails.
 
 ### App updates
 
@@ -82,5 +82,5 @@ Use `encoding/json/v2` for JSON encoding and decoding in Go, not the legacy `enc
 
 ## Tests and limitations
 
-- Run `go test ./...` on macOS with Cgo or on Windows. The UI tests check both forms' generate and Back buttons without opening a window, and processing tests use generated workbooks. The processing tests can also run on a headless Go environment with `go test ./internal/royalty`.
+- Run `go test ./...` on macOS with Cgo or on Windows. The UI tests check the report forms' controls without opening a window, and processing tests use generated workbooks. The processing tests can also run on a headless Go environment with `go test ./internal/royalty`.
 - Windows builds can be cross-compiled, but have not been run on Windows. Microsoft Excel was unavailable for visual and print checks.

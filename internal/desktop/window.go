@@ -21,9 +21,8 @@ type taskResult[T any] struct {
 	err   error
 }
 
-// Run handles navigation between the report chooser and forms, prompts for an installable
-// update if found, and returns any window error. Call it in a goroutine while app.Main runs
-// on the main thread.
+// Run handles report generation and saved-report actions, prompts for an installable update,
+// and returns any window error. Call it in a goroutine while app.Main runs on the main thread.
 func Run() error {
 	// Set Gio's title and dimensions before the first event creates the native window.
 	window := new(app.Window)
@@ -42,6 +41,7 @@ func Run() error {
 	var view app.ViewEvent
 	var pending <-chan taskResult[string]
 	var picking *fileField
+	var launchErrorPrefix string // Nonempty while a saved-report action is pending.
 	var monthlyButton, quarterlyButton widget.Clickable
 	var mode reportMode
 	var form *royaltyForm
@@ -57,7 +57,7 @@ func Run() error {
 			view = event
 		case *app.ClosingEvent:
 			if pending != nil || updates.installing != nil {
-				// Keep the app alive until a picker, workbook, or replacement operation is safe to finish.
+				// Let pending work finish before the window or app it depends on closes.
 				event.Abort()
 			}
 		case app.FrameEvent:
@@ -69,18 +69,27 @@ func Run() error {
 			select {
 			case result := <-pending:
 				pending = nil
-				if picking != nil {
+				switch {
+				case picking != nil:
 					if result.err != nil {
 						form.status = "Could not open the file picker (" + picking.label + "): " + result.err.Error()
 					} else if result.value != "" {
 						picking.path.SetText(result.value)
-						form.status = ""
+						form.status, form.savedPath = "", ""
 					}
 					picking = nil
-				} else if result.err != nil {
+				case launchErrorPrefix != "":
+					if result.err != nil {
+						// The file was saved; leave the path and both actions available for retry.
+						form.status = launchErrorPrefix + result.err.Error()
+					}
+					launchErrorPrefix = ""
+				case result.err != nil:
 					form.status = "Report not generated: " + result.err.Error()
-				} else {
-					form.status = "Report saved to:\n" + result.value
+				default:
+					form.status, form.savedPath = "", result.value
+					// Bring the result into view on windows too short to show the entire form.
+					form.list.ScrollTo(formStatusRow)
 				}
 			default:
 			}
@@ -112,7 +121,17 @@ func Run() error {
 				form = nil
 			default:
 				form.readEdits(gtx)
-				if picking = form.browseClick(gtx, canBrowse); picking != nil {
+				path := form.savedPath
+				open := path != "" && form.open.Clicked(gtx)
+				reveal := path != "" && !open && form.reveal.Clicked(gtx)
+				if open || reveal {
+					form.status = ""
+					launchErrorPrefix = "Could not open the report: "
+					if reveal {
+						launchErrorPrefix = "Could not show the report in its folder: "
+					}
+					work = func() (string, error) { return "", showSavedReport(path, reveal) }
+				} else if picking = form.browseClick(gtx, canBrowse); picking != nil {
 					owner, title, extension := view, picking.label, picking.extension
 					work = func() (path string, err error) {
 						// Native dialogs must run on the window thread; the Gio event loop keeps consuming events.
@@ -120,7 +139,7 @@ func Run() error {
 						return path, err
 					}
 				} else if inputs := form.inputs(); form.generate.Clicked(gtx) && inputs.ready() {
-					form.status = "Generating report…"
+					form.status, form.savedPath = "Generating report…", ""
 					work = func() (string, error) {
 						if mode == quarterly {
 							return royalty.GenerateQuarterly(inputs[0], inputs[1], inputs[2])

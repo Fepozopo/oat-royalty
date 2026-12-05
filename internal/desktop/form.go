@@ -17,6 +17,13 @@ const (
 	inputCount
 )
 
+const (
+	formHeadingRow = 0
+	formFirstField = 1
+	formActionRow  = formFirstField + inputCount
+	formStatusRow  = formActionRow + 1
+)
+
 // reportMode identifies which report the user selected on the home screen.
 type reportMode int
 
@@ -73,15 +80,17 @@ func (f *fileField) layout(gtx layout.Context, theme *material.Theme, canBrowse 
 	})
 }
 
-// royaltyForm holds one report screen's controls, file fields, instructions, and selectable status text.
+// royaltyForm holds the report screen's controls, input fields, and saved result.
 type royaltyForm struct {
 	fields       [inputCount]fileField
 	back         widget.Clickable
 	generate     widget.Clickable
+	open, reveal widget.Clickable
 	list         layout.List
 	heading      string
 	instructions string
 	action       string
+	savedPath    string
 	status       string
 	statusText   widget.Selectable
 }
@@ -111,7 +120,7 @@ func newForm(mode reportMode) *royaltyForm {
 	return f
 }
 
-// readEdits applies pending Gio editor events before generation can snapshot the inputs.
+// readEdits applies pending Gio editor events and clears the result when an input changes.
 func (f *royaltyForm) readEdits(gtx layout.Context) {
 	for i := range f.fields {
 		for {
@@ -120,7 +129,7 @@ func (f *royaltyForm) readEdits(gtx layout.Context) {
 				break
 			}
 			if _, changed := event.(widget.ChangeEvent); changed {
-				f.status = ""
+				f.status, f.savedPath = "", ""
 			}
 		}
 	}
@@ -167,18 +176,12 @@ func (f *royaltyForm) layout(gtx layout.Context, theme *material.Theme, busy, ca
 	})
 }
 
-// layoutFields draws the scrollable heading, instructions, file fields, generate action, and status.
-// It returns their dimensions; busy disables editing and generation, and canBrowse allows native file pickers when idle.
+// layoutFields draws the scrollable form and report result, returning their dimensions.
+// busy disables editing and actions, and canBrowse enables native file pickers when idle.
 func (f *royaltyForm) layoutFields(gtx layout.Context, theme *material.Theme, busy, canBrowse bool) layout.Dimensions {
-	const (
-		heading    = 0
-		firstField = 1
-		action     = firstField + inputCount
-		status     = action + 1
-	)
-	return f.list.Layout(gtx, status+1, func(gtx layout.Context, row int) layout.Dimensions {
+	return f.list.Layout(gtx, formStatusRow+1, func(gtx layout.Context, row int) layout.Dimensions {
 		switch row {
-		case heading:
+		case formHeadingRow:
 			return layout.Inset{Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				title := material.H5(theme, f.heading)
 				if f.instructions == "" {
@@ -190,23 +193,54 @@ func (f *royaltyForm) layoutFields(gtx layout.Context, theme *material.Theme, bu
 					layout.Rigid(material.Body2(theme, f.instructions).Layout),
 				)
 			})
-		case action:
+		case formActionRow:
 			if busy || !f.inputs().ready() {
 				gtx = gtx.Disabled()
 			}
 			return layout.W.Layout(gtx, material.Button(theme, &f.generate, f.action).Layout)
-		case status:
-			if f.status == "" {
-				return layout.Dimensions{}
-			}
-			label := material.Body2(theme, f.status)
-			label.State = &f.statusText // Let users copy the output path or error without changing it.
-			return layout.Inset{Top: 12}.Layout(gtx, label.Layout)
+		case formStatusRow:
+			return f.layoutStatus(gtx, theme, busy)
 		default:
 			if busy {
 				gtx = gtx.Disabled()
 			}
-			return f.fields[row-firstField].layout(gtx, theme, canBrowse)
+			return f.fields[row-formFirstField].layout(gtx, theme, canBrowse)
 		}
+	})
+}
+
+// layoutStatus shows the selectable status and, after a save, the output path and actions.
+// It returns their dimensions and disables the actions while busy.
+func (f *royaltyForm) layoutStatus(gtx layout.Context, theme *material.Theme, busy bool) layout.Dimensions {
+	text := f.status
+	if f.savedPath != "" {
+		text = "Report saved to:\n" + f.savedPath
+		if f.status != "" {
+			text += "\n\n" + f.status
+		}
+	}
+	if text == "" {
+		return layout.Dimensions{}
+	}
+	label := material.Body2(theme, text)
+	label.State = &f.statusText // Let users copy the output path or error without changing it.
+	return layout.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		if f.savedPath == "" {
+			return label.Layout(gtx)
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(label.Layout),
+			layout.Rigid(layout.Spacer{Height: 8}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if busy {
+					gtx = gtx.Disabled()
+				}
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Rigid(material.Button(theme, &f.open, "Open report").Layout),
+					layout.Rigid(layout.Spacer{Width: 8}.Layout),
+					layout.Rigid(material.Button(theme, &f.reveal, "Show in folder").Layout),
+				)
+			}),
+		)
 	})
 }
