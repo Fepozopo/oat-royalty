@@ -76,6 +76,8 @@ Distribute the correct `.exe` as-is or in a ZIP. `-H=windowsgui` sets the PE GUI
 - [`internal/update`](internal/update) owns the embedded version, GitHub release check, and platform installers.
 - [`internal/royalty`](internal/royalty) generates workbooks without depending on the desktop UI.
 
+Use `encoding/json/v2` for JSON encoding and decoding in Go, not the legacy `encoding/json` package.
+
 ## Tests and limitations
 
 - Run `go test ./...` on macOS with Cgo or on Windows. The UI test checks both forms' generate buttons without opening a window, and processing tests use generated workbooks. The processing tests can also run on a headless Go environment with `go test ./internal/royalty`.

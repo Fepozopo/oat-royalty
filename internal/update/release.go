@@ -6,7 +6,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -86,8 +86,9 @@ func Check(ctx context.Context) (Release, error) {
 	return check(ctx, client, latestURL, Version(), asset)
 }
 
-// check reads the GitHub latest-release endpoint, which excludes drafts and prereleases.
-// It retains the latest version even if that release cannot be installed.
+// check fetches the latest stable release from endpoint using client and ctx.
+// It retains the latest version even if the release is not newer than installed
+// or assetName is not installable.
 func check(ctx context.Context, client *http.Client, endpoint, installed, assetName string) (Release, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -107,7 +108,8 @@ func check(ctx context.Context, client *http.Client, endpoint, installed, assetN
 		return Release{}, fmt.Errorf("GitHub returned %s", res.Status)
 	}
 	var metadata githubRelease
-	if err := json.NewDecoder(io.LimitReader(res.Body, maxMetadata)).Decode(&metadata); err != nil {
+	// GitHub returns one JSON object; use v2's strict defaults and bound the bytes read.
+	if err := json.UnmarshalRead(io.LimitReader(res.Body, maxMetadata), &metadata); err != nil {
 		return Release{}, fmt.Errorf("read GitHub release: %w", err)
 	}
 	version, hasPrefix := strings.CutPrefix(metadata.Tag, "v")

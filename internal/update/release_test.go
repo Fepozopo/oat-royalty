@@ -2,6 +2,8 @@ package update
 
 import (
 	"crypto/sha256"
+	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -58,6 +60,20 @@ func TestCheck(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestCheckRejectsDuplicateMetadataFields verifies that ambiguous release metadata is not accepted.
+func TestCheckRejectsDuplicateMetadataFields(t *testing.T) {
+	const body = `{"tag_name":"v0.9.0","tag_name":"v0.10.0"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, body)
+	}))
+	t.Cleanup(server.Close)
+
+	r, err := check(t.Context(), server.Client(), server.URL, "0.9.1", "oat_royalty-amd64.exe")
+	if r != (Release{}) || !errors.Is(err, jsontext.ErrDuplicateName) {
+		t.Fatalf("metadata %s: got release %+v and error %v; want an empty release and a duplicate name error", body, r, err)
 	}
 }
 
