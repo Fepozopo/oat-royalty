@@ -16,7 +16,7 @@ The app never modifies the inputs or replaces a file that already has the output
 ## Quarterly workbook rules
 
 - Each artist gets one uppercase tab containing the original monthly tables in order, with two blank rows between tables. If an artist has no tab for a month, that table is skipped and the quarterly summary reports `$0.00` for that month.
-- The last tab, `SUMMARY`, lists each artist's monthly royalties due, their quarterly total, and the grand total. It uses the amount due in column `F` of each artist's `TOTALS` row. If that total is missing, it sums the existing column `F` amounts on the artist's SKU rows. The summary contains numbers, not formulas.
+- The first tab, `SUMMARY`, lists each artist's monthly royalties due, their quarterly total, and the grand total. It uses the amount due in column `F` of each artist's `TOTALS` row. If that total is missing, it sums the existing column `F` amounts on the artist's SKU rows. The summary contains numbers, not formulas.
 
 ## Monthly workbook rules
 

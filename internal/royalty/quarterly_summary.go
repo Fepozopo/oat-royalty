@@ -8,13 +8,9 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// writeQuarterSummary appends SUMMARY with a block per artist and a grand total.
+// writeQuarterSummary fills the existing SUMMARY tab with a block per artist and a grand total.
 // The names and monthly amounts share the artist-tab order; every amount is written as a number, not a formula.
 func writeQuarterSummary(book *excelize.File, quarter string, start time.Time, artists []string, dues [][monthsPerQuarter]float64) error {
-	// NewSheet appends the summary after all artist worksheets.
-	if _, err := book.NewSheet(summarySheet); err != nil {
-		return err
-	}
 	for i, width := range [...]float64{22, 17, 18} {
 		column := string('A' + rune(i))
 		// Allow enough room to display labels and currency values without truncation.

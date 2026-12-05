@@ -27,7 +27,8 @@ type quarterMonth struct {
 }
 
 // GenerateQuarterly combines three monthly royalty workbooks from the same calendar quarter,
-// in order. It returns the absolute output path beside month1 and never overwrites an existing file.
+// in order, with SUMMARY before the artist tabs. It returns the absolute output path beside month1
+// and never overwrites an existing file.
 func GenerateQuarterly(month1, month2, month3 string) (string, error) {
 	var months [monthsPerQuarter]quarterMonth
 	artists := make(map[string]struct{})
@@ -69,16 +70,14 @@ func GenerateQuarterly(month1, month2, month3 string) (string, error) {
 	// Start a fresh workbook so the quarterly output doesn't inherit monthly formulas or unrelated summary notes.
 	output := excelize.NewFile()
 	defer output.Close()
+	// Reserve the first tab for SUMMARY; NewSheet appends artist tabs after it.
+	if err := output.SetSheetName(output.GetSheetName(0), summarySheet); err != nil {
+		return "", fmt.Errorf("create quarterly summary worksheet: %w", err)
+	}
 	names := slices.Sorted(maps.Keys(artists))
 	dues := make([][monthsPerQuarter]float64, len(names))
 	for i, name := range names {
-		// Rename the default tab for the first artist; append all remaining tabs in order.
-		if i == 0 {
-			err = output.SetSheetName(output.GetSheetName(0), name)
-		} else {
-			_, err = output.NewSheet(name)
-		}
-		if err != nil {
+		if _, err := output.NewSheet(name); err != nil {
 			return "", fmt.Errorf("create artist worksheet %q: %w", name, err)
 		}
 		var widths [len(quarterTableCols)]float64

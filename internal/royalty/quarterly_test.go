@@ -67,7 +67,7 @@ func saveQuarterInput(t *testing.T, path, period string, artists ...quarterFixtu
 	}
 }
 
-// TestGenerateQuarterly checks stacking, absent months, and value-only totals in the saved workbook.
+// TestGenerateQuarterly checks tab order, stacking, absent months, and value-only totals in the saved workbook.
 func TestGenerateQuarterly(t *testing.T) {
 	dir := t.TempDir()
 	paths := [3]string{filepath.Join(dir, "a.xlsx"), filepath.Join(dir, "b.xlsx"), filepath.Join(dir, "c.xlsx")}
@@ -91,7 +91,7 @@ func TestGenerateQuarterly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer book.Close()
-	if got, want := book.GetSheetList(), []string{"BACKLAND", "SOLO", "SUMMARY"}; !slices.Equal(got, want) {
+	if got, want := book.GetSheetList(), []string{"SUMMARY", "BACKLAND", "SOLO"}; !slices.Equal(got, want) {
 		t.Errorf("quarterly tabs for %q = %q; want %q", paths, got, want)
 	}
 	for _, check := range []struct{ sheet, cell, want string }{
