@@ -38,7 +38,8 @@ const (
 type royaltyAmounts [len(royaltyAmountCols)]float64
 
 // Generate reads a UTF-8 artist roster, a royalty template, and a Sage report and writes
-// the detail and totals as numbers. It returns the absolute output path without replacing an existing file.
+// the detail and totals as numbers. It returns the absolute path to YYYYMM-Royalty.xlsx
+// beside the template, named for the Sage report month, without replacing an existing file.
 func Generate(rosterPath, templatePath, sagePath string) (string, error) {
 	for _, path := range []string{templatePath, sagePath} {
 		if !strings.EqualFold(filepath.Ext(path), ".xlsx") {
@@ -53,7 +54,7 @@ func Generate(rosterPath, templatePath, sagePath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("Sage report: %w", err)
 	}
-	outputPath, err := filepath.Abs(filepath.Join(filepath.Dir(templatePath), report.month.Format("January 2006")+" Royalty.xlsx"))
+	outputPath, err := filepath.Abs(filepath.Join(filepath.Dir(templatePath), report.month.Format("200601")+"-Royalty.xlsx"))
 	if err != nil {
 		return "", fmt.Errorf("resolve output path: %w", err)
 	}

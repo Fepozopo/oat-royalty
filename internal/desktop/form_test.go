@@ -64,7 +64,7 @@ func TestBackToReportsButton(t *testing.T) {
 
 // TestSavedReportButtons checks that successful saves expose both actions and that busy forms disable them.
 func TestSavedReportButtons(t *testing.T) {
-	const path = "/reports/Oatmeal Q3 2026 Royalty Report.xlsx"
+	const path = "/reports/2026Q3-Royalty.xlsx"
 	for _, tc := range []struct {
 		name, path, status            string
 		busy, wantVisible, wantActive bool

@@ -67,7 +67,7 @@ func saveQuarterInput(t *testing.T, path, period string, artists ...quarterFixtu
 	}
 }
 
-// TestGenerateQuarterly checks that unordered inputs produce a chronological workbook beside the earliest month.
+// TestGenerateQuarterly checks that unordered inputs produce a chronological workbook named for the quarter beside the earliest month.
 // It verifies tab order, stacking, absent months, value-only totals, and unmodified input and output files.
 func TestGenerateQuarterly(t *testing.T) {
 	dir, julyDir := t.TempDir(), t.TempDir()
@@ -82,7 +82,7 @@ func TestGenerateQuarterly(t *testing.T) {
 		before[i] = fileBytes(t, path)
 	}
 	selected := [3]string{paths[2], paths[0], paths[1]}
-	wantPath := filepath.Join(julyDir, "Oatmeal Q3 2026 Royalty Report.xlsx")
+	wantPath := filepath.Join(julyDir, "2026Q3-Royalty.xlsx")
 	path, err := royalty.GenerateQuarterly(selected[0], selected[1], selected[2])
 	if err != nil || path != wantPath {
 		t.Fatalf("GenerateQuarterly(%q) = %q, %v; want %q, nil", selected, path, err, wantPath)

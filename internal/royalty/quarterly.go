@@ -30,7 +30,8 @@ type quarterMonth struct {
 
 // GenerateQuarterly accepts workbook paths in any order and requires one invoice month per workbook
 // from a single calendar quarter. It stacks artist tables chronologically and returns the absolute
-// output path beside the earliest month's workbook. It never overwrites an existing file.
+// path to YYYYQn-Royalty.xlsx beside the earliest month's workbook, where n is 1 through 4.
+// It never overwrites an existing file.
 func GenerateQuarterly(path1, path2, path3 string) (string, error) {
 	var months [monthsPerQuarter]quarterMonth
 	for i, path := range [monthsPerQuarter]string{path1, path2, path3} {
@@ -56,7 +57,8 @@ func GenerateQuarterly(path1, path2, path3 string) (string, error) {
 	first := months[0].period
 	monthIndex := int(first.Month()) - 1
 	start := first.AddDate(0, -(monthIndex % monthsPerQuarter), 0)
-	quarter := fmt.Sprintf("Q%d %d", monthIndex/monthsPerQuarter+1, start.Year())
+	quarterNumber := monthIndex/monthsPerQuarter + 1
+	quarter := fmt.Sprintf("Q%d %d", quarterNumber, start.Year())
 	artists := make(map[string]struct{})
 	for i := range months {
 		month := &months[i]
@@ -69,7 +71,8 @@ func GenerateQuarterly(path1, path2, path3 string) (string, error) {
 		}
 	}
 
-	outputPath, err := filepath.Abs(filepath.Join(filepath.Dir(months[0].path), "Oatmeal "+quarter+" Royalty Report.xlsx"))
+	outputName := fmt.Sprintf("%04dQ%d-Royalty.xlsx", start.Year(), quarterNumber)
+	outputPath, err := filepath.Abs(filepath.Join(filepath.Dir(months[0].path), outputName))
 	if err != nil {
 		return "", fmt.Errorf("resolve output path: %w", err)
 	}

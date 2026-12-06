@@ -25,9 +25,9 @@ type inputs struct {
 // generate runs the public processor with the fixture's three input paths.
 func (f inputs) generate() (string, error) { return royalty.Generate(f.roster, f.template, f.report) }
 
-// output is the expected filename for the fixture's February 2024 period.
+// output returns the expected path for the fixture's February 2024 royalty workbook.
 func (f inputs) output() string {
-	return filepath.Join(filepath.Dir(f.template), "February 2024 Royalty.xlsx")
+	return filepath.Join(filepath.Dir(f.template), "202402-Royalty.xlsx")
 }
 
 // workbookTest builds anonymous XLSX fixtures with optional mutations before they are saved to disk.
