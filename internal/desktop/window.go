@@ -89,7 +89,7 @@ func Run() error {
 				default:
 					form.status, form.savedPath = "", result.value
 					// Bring the result into view on windows too short to show the entire form.
-					form.list.ScrollTo(formStatusRow)
+					form.list.ScrollTo(form.statusRow())
 				}
 			default:
 			}
@@ -132,19 +132,20 @@ func Run() error {
 					}
 					work = func() (string, error) { return "", showSavedReport(path, reveal) }
 				} else if picking = form.browseClick(gtx, canBrowse); picking != nil {
-					owner, title, extension := view, picking.label, picking.extension
+					owner, title := view, picking.label
 					work = func() (path string, err error) {
 						// Native dialogs must run on the window thread; the Gio event loop keeps consuming events.
-						window.Run(func() { path, err = selectFile(owner, title, extension) })
+						window.Run(func() { path, err = selectFile(owner, title, workbookExtension) })
 						return path, err
 					}
-				} else if inputs := form.inputs(); form.generate.Clicked(gtx) && inputs.ready() {
+				} else if form.generate.Clicked(gtx) && form.ready() {
+					inputs := form.inputs()
 					form.status, form.savedPath = "Generating report…", ""
 					work = func() (string, error) {
 						if mode == quarterly {
 							return royalty.GenerateQuarterly(inputs[0], inputs[1], inputs[2])
 						}
-						return royalty.Generate(inputs[artistFile], inputs[previousReport], inputs[sageReport])
+						return royalty.Generate(inputs[previousReport], inputs[sageReport])
 					}
 				}
 			}

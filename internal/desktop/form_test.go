@@ -12,23 +12,23 @@ import (
 	"gioui.org/widget/material"
 )
 
-// TestGenerateReportButton verifies the monthly and quarterly actions require all three files and are disabled during work.
+// TestGenerateReportButton checks that monthly reports require two files, quarterly reports
+// require three, and generation is disabled during work.
 func TestGenerateReportButton(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		paths    [3]string
+		paths    []string
 		mode     reportMode
 		busy     bool
 		disabled bool
 	}{
 		{name: "empty form", disabled: true},
-		{name: "missing artist roster", paths: [3]string{"", "previous.xlsx", "current.xlsx"}, disabled: true},
-		{name: "missing previous report", paths: [3]string{"artists.txt", "", "current.xlsx"}, disabled: true},
-		{name: "blank Sage report", paths: [3]string{"artists.txt", "previous.xlsx", " "}, disabled: true},
-		{name: "all paths present", paths: [3]string{"artists.txt", "previous.xlsx", "current.xlsx"}},
-		{name: "work in progress", paths: [3]string{"artists.txt", "previous.xlsx", "current.xlsx"}, busy: true, disabled: true},
-		{name: "missing quarter month", mode: quarterly, paths: [3]string{"july.xlsx", "", "september.xlsx"}, disabled: true},
-		{name: "all quarter months present", mode: quarterly, paths: [3]string{"july.xlsx", "august.xlsx", "september.xlsx"}},
+		{name: "missing previous report", paths: []string{"", "current.xlsx"}, disabled: true},
+		{name: "blank Sage report", paths: []string{"previous.xlsx", " "}, disabled: true},
+		{name: "both monthly paths present", paths: []string{"previous.xlsx", "current.xlsx"}},
+		{name: "work in progress", paths: []string{"previous.xlsx", "current.xlsx"}, busy: true, disabled: true},
+		{name: "missing quarter month", mode: quarterly, paths: []string{"july.xlsx", "", "september.xlsx"}, disabled: true},
+		{name: "all quarter months present", mode: quarterly, paths: []string{"july.xlsx", "august.xlsx", "september.xlsx"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			form := newForm(tc.mode)

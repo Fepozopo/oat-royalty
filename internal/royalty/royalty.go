@@ -5,12 +5,10 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -37,18 +35,15 @@ const (
 // royaltyAmounts holds one SKU's amounts or their sums, in royaltyAmountCols order.
 type royaltyAmounts [len(royaltyAmountCols)]float64
 
-// Generate reads a UTF-8 artist roster, a royalty template, and a Sage report and writes
-// the detail and totals as numbers. It returns the absolute path to YYYYMM-Royalty.xlsx
-// beside the template, named for the Sage report month, without replacing an existing file.
-func Generate(rosterPath, templatePath, sagePath string) (string, error) {
+// Generate reads the previous royalty workbook and current Sage report and writes
+// numeric detail and totals for every artist worksheet. It returns the absolute path
+// to YYYYMM-Royalty.xlsx beside the previous workbook, named for the Sage report month,
+// without replacing an existing file.
+func Generate(templatePath, sagePath string) (string, error) {
 	for _, path := range []string{templatePath, sagePath} {
 		if !strings.EqualFold(filepath.Ext(path), ".xlsx") {
 			return "", fmt.Errorf("expected an .xlsx workbook, got %q", path)
 		}
-	}
-	artists, err := readArtists(rosterPath)
-	if err != nil {
-		return "", err
 	}
 	report, err := readSage(sagePath)
 	if err != nil {
@@ -64,7 +59,7 @@ func Generate(rosterPath, templatePath, sagePath string) (string, error) {
 		return "", fmt.Errorf("open royalty template: %w", err)
 	}
 	defer book.Close() // Close releases Excelize's reader resources and temporary files, not the workbook on disk.
-	if err := applyReport(book, artists, report); err != nil {
+	if err := applyReport(book, report); err != nil {
 		return "", fmt.Errorf("royalty template: %w", err)
 	}
 	if err := publish(outputPath, func(w io.Writer) error {
@@ -76,48 +71,22 @@ func Generate(rosterPath, templatePath, sagePath string) (string, error) {
 	return outputPath, nil
 }
 
-// readArtists returns the unique worksheet names in the UTF-8 roster, ignoring blank lines.
-func readArtists(path string) ([]string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read artist roster: %w", err)
-	}
-	if !utf8.Valid(data) {
-		return nil, fmt.Errorf("artist roster %q must be UTF-8", path)
-	}
-	var artists []string
-	seen := make(map[string]int)
-	for i, line := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
-		name := strings.TrimSuffix(line, "\r")
-		if strings.TrimSpace(name) == "" {
-			continue
-		}
-		if first, exists := seen[name]; exists {
-			return nil, fmt.Errorf("artist roster line %d: duplicate artist %q (first listed on line %d)", i+1, name, first)
-		}
-		seen[name] = i + 1
-		artists = append(artists, name)
-	}
-	if len(artists) == 0 {
-		return nil, fmt.Errorf("artist roster %q contains no artist names", path)
-	}
-	return artists, nil
-}
-
-// applyReport writes detail and totals to the listed artist sheets in book from report,
-// then writes the same artist totals to SUMMARY. Invalid detail or layout produces an error.
-func applyReport(book *excelize.File, artists []string, report reportData) error {
-	// GetSheetList returns the workbook's sheet names; require exact names even if Excelize's lookup is case-insensitive.
+// applyReport writes Sage detail and totals to every worksheet in book except SUMMARY,
+// then rolls up the artist totals in SUMMARY. Invalid detail or layout produces an error.
+func applyReport(book *excelize.File, report reportData) error {
+	// GetSheetList returns tab names in workbook order, which keeps validation errors deterministic.
 	sheets := book.GetSheetList()
+	summary := slices.Index(sheets, summarySheet)
+	if summary < 0 {
+		return fmt.Errorf("summary worksheet %q not found", summarySheet)
+	}
+	artists := slices.Delete(sheets, summary, summary+1)
+	if len(artists) == 0 {
+		return fmt.Errorf("workbook has no artist worksheets")
+	}
 	seen := make(map[string]string)
 	totalsByArtist := make(map[string]royaltyAmounts, len(artists))
 	for _, sheet := range artists {
-		if sheet == summarySheet {
-			return fmt.Errorf("summary worksheet %q cannot be listed as an artist", sheet)
-		}
-		if !slices.Contains(sheets, sheet) {
-			return fmt.Errorf("artist worksheet %q not found", sheet)
-		}
 		mergedRows, err := royaltyMerges(book, sheet)
 		if err != nil {
 			return err
@@ -184,9 +153,6 @@ func applyReport(book *excelize.File, artists []string, report reportData) error
 		if err := book.SetCellStr(sheet, royaltyPeriodCell, report.label); err != nil {
 			return cellError(sheet, royaltyPeriodCell, "write report period: %w", err)
 		}
-	}
-	if !slices.Contains(sheets, summarySheet) {
-		return fmt.Errorf("summary worksheet %q not found", summarySheet)
 	}
 	return applySummary(book, artists, totalsByArtist)
 }

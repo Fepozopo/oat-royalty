@@ -6,7 +6,7 @@ A desktop app that updates a royalty workbook from a monthly Sage 100 report or 
 
 Double-click **oat_royalty.app** on Apple silicon or the `.exe` for your Windows architecture, then choose a report:
 
-- **Generate monthly royalty:** Enter or browse for the UTF-8 artist text file (`.txt`), the previous royalty report (`.xlsx`), and the current Sage report (`.xlsx`). Click **Generate Report**. The report is saved beside the previous royalty report and named `YYYYMM-Royalty.xlsx` for the Sage report month, for example **202609-Royalty.xlsx**.
+- **Generate monthly royalty:** Enter or browse for the previous royalty report and the current Sage report (both `.xlsx`). Click **Generate Report**. The report is saved beside the previous royalty report and named `YYYYMM-Royalty.xlsx` for the Sage report month, for example **202609-Royalty.xlsx**.
 - **Generate quarterly:** Enter or browse for three monthly royalty workbooks (`.xlsx`) in any order, then click **Generate Quarterly**. Use one workbook per month of a complete calendar quarter, for example July, August, and September 2026. The app sorts by the invoice dates inside the workbooks, not their filenames. It saves the report beside the earliest month's workbook as `YYYYQn-Royalty.xlsx`, for example **2026Q3-Royalty.xlsx**.
 
 Click **Back to reports** to return to the report chooser. Selecting a report again starts a fresh form and does not affect files already saved. Back is unavailable while a file picker is open or a report action is in progress.
@@ -30,13 +30,13 @@ The app never modifies the inputs or replaces a file that already has the output
 
 ## Monthly workbook rules
 
-- The roster contains one exact worksheet name per line. UTF-8 BOM, CRLF, and LF are accepted. Blank lines are ignored; duplicate names and missing sheets are errors.
+- The previous royalty workbook must contain `SUMMARY` and at least one artist worksheet. Every tab other than `SUMMARY` is treated as an artist worksheet.
 - The custom Sage export uses `Sheet1!B1` for `Invoices Dated M/D/YYYY to M/D/YYYY`. The dates must cover one full calendar month. The original label is copied to `A3` on each listed sheet. The previous Sage export layout is no longer supported.
 - After the first two rows, Sage detail uses column `B` for SKUs and column `D` for net sales, regardless of the shifted column headings. Artist headings, subtotals, the grand total, and the print footer are ignored. The report's royalty rate and amount are not used. Royalty template detail starts at row 5; rows without a SKU in `A` are unchanged.
 - Sales match by SKU regardless of row order. The match is case-sensitive and trims whitespace. Plain text `42` and numeric `42` match, but text `042` is distinct. An unmatched SKU gets zero sales. Duplicate SKUs in Sage or anywhere across the listed royalty sheets stop the run so sales aren’t counted twice.
 - Sage sales, the royalty rate (`D`), and the starting balance (`G`) must be finite numeric cells, not formulas, blanks, or numeric text. Negative Sage sales count as zero; negative royalty rates and starting balances still stop the run. A rate stored as `10` means 10%; Excel percentage formatting is not interpreted. Each row writes old `G` to `B`, sales to `C`, earned to `E` (`sales × (rate / 100)`), due to `F` (`max(0, earned − balance)`), and remaining balance to `G` (`max(0, balance − earned)`). Detail cells in `A:G` must not be merged.
 - Each artist sheet gets a `TOTALS` row summing the detail values in `B`, `C`, `E`, `F`, and `G`; the rate in `D` stays blank. If a `TOTALS` label already exists in column `A` below the detail, that row is updated in place. Otherwise, leave `A:G` of the row immediately below the last SKU unmerged and empty so the app can add the totals without overwriting other data.
-- Each roster sheet’s full artist name in `A2` must match exactly one name in `SUMMARY` column `A` starting at row 3. Capitalization and extra whitespace are ignored, so `MARK PARISI` matches `Mark Parisi`. Missing or duplicate matches stop the run. No extra mapping column is needed.
+- Each artist sheet’s full name in `A2` must match exactly one name in `SUMMARY` column `A` starting at row 3, and each summary name must match one artist sheet. Capitalization and extra whitespace are ignored, so `MARK PARISI` matches `Mark Parisi`. Missing or duplicate matches stop the run.
 - `SUMMARY` shows each artist’s earned amount, reduction in advances (earned minus due), and amount paid (due) in `B:D`. Its `TOTALS` row sums those columns. Artist and Summary totals are stored as numbers, not formulas; editing detail amounts in Excel does not recalculate them.
 - Calculations use `float64` without currency rounding. The workbook can display two decimals while keeping sub-cent amounts, subject to Excelize’s automatic output precision (up to 15 significant digits).
 

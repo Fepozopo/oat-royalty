@@ -15,8 +15,9 @@ const (
 	artistNameCell    = "A2"
 )
 
-// applySummary writes earned, advance reduction, and paid totals to the workbook.
-// It matches each Summary row to the roster sheet with the same full name in A2, then writes the grand total.
+// applySummary writes earned, advance reduction, and paid totals to SUMMARY. It matches
+// each summary row to the artist worksheet with the same full name in A2, then writes
+// the grand total. Missing or duplicate matches return an error.
 func applySummary(book *excelize.File, artists []string, totalsByArtist map[string]royaltyAmounts) error {
 	sheetByName := make(map[string]string, len(artists))
 	for _, sheet := range artists {
@@ -62,7 +63,7 @@ func applySummary(book *excelize.File, artists []string, totalsByArtist map[stri
 		}
 		sheet, ok := sheetByName[artistNameKey(label)]
 		if !ok {
-			return cellError(summarySheet, cell, "artist name %q does not match %s on a roster worksheet", label, artistNameCell)
+			return cellError(summarySheet, cell, "artist name %q does not match %s on an artist worksheet", label, artistNameCell)
 		}
 		if first, ok := seen[sheet]; ok {
 			return cellError(summarySheet, cell, "duplicate artist name %q (first listed at A%d)", label, first)

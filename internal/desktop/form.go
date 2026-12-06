@@ -11,17 +11,14 @@ import (
 )
 
 const (
-	artistFile = iota
-	previousReport
+	previousReport = iota
 	sageReport
-	inputCount
 )
 
 const (
-	formHeadingRow = 0
-	formFirstField = 1
-	formActionRow  = formFirstField + inputCount
-	formStatusRow  = formActionRow + 1
+	formHeadingRow    = 0
+	formFirstField    = 1
+	workbookExtension = "xlsx"
 )
 
 // reportMode identifies which report the user selected on the home screen.
@@ -32,24 +29,11 @@ const (
 	quarterly
 )
 
-// inputPaths holds an immutable snapshot of the form's paths in workbook processor order.
-type inputPaths [inputCount]string
-
-// ready reports whether every required path has been entered. The processor verifies the files.
-func (paths inputPaths) ready() bool {
-	for _, path := range paths {
-		if strings.TrimSpace(path) == "" {
-			return false
-		}
-	}
-	return true
-}
-
-// fileField holds one labeled path editor and its extension-filtered Browse button.
+// fileField holds one labeled workbook path editor and its Browse button.
 type fileField struct {
-	label, extension string
-	path             widget.Editor
-	browse           widget.Clickable
+	label  string
+	path   widget.Editor
+	browse widget.Clickable
 }
 
 // layout draws the field and returns its dimensions. canBrowse indicates whether the native window can own a picker.
@@ -62,7 +46,8 @@ func (f *fileField) layout(gtx layout.Context, theme *material.Theme, canBrowse 
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						border := widget.Border{Color: color.NRGBA{R: 114, G: 114, B: 114, A: 255}, CornerRadius: 4, Width: 1}
-						editor := material.Editor(theme, &f.path, "."+f.extension+" file path")
+						// Gio displays the workbook hint only while the editor is empty.
+						editor := material.Editor(theme, &f.path, "."+workbookExtension+" file path")
 						return border.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.UniformInset(10).Layout(gtx, editor.Layout)
 						})
@@ -82,7 +67,7 @@ func (f *fileField) layout(gtx layout.Context, theme *material.Theme, canBrowse 
 
 // royaltyForm holds the report screen's controls, input fields, and saved result.
 type royaltyForm struct {
-	fields       [inputCount]fileField
+	fields       []fileField
 	back         widget.Clickable
 	generate     widget.Clickable
 	open, reveal widget.Clickable
@@ -101,17 +86,12 @@ func newForm(mode reportMode) *royaltyForm {
 	if mode == quarterly {
 		f.heading, f.action = "Generate a quarterly royalty report", "Generate Quarterly"
 		f.instructions = "Choose three monthly workbooks from the same calendar quarter, in any order."
-		f.fields = [inputCount]fileField{
-			{label: "Workbook 1", extension: "xlsx"},
-			{label: "Workbook 2", extension: "xlsx"},
-			{label: "Workbook 3", extension: "xlsx"},
-		}
+		f.fields = []fileField{{label: "Workbook 1"}, {label: "Workbook 2"}, {label: "Workbook 3"}}
 	} else {
 		f.heading, f.action = "Generate a royalty report", "Generate Report"
-		f.fields = [inputCount]fileField{
-			artistFile:     {label: "Artist text file", extension: "txt"},
-			previousReport: {label: "Previous royalty report", extension: "xlsx"},
-			sageReport:     {label: "Current Sage report", extension: "xlsx"},
+		f.fields = []fileField{
+			previousReport: {label: "Previous royalty report"},
+			sageReport:     {label: "Current Sage report"},
 		}
 	}
 	for i := range f.fields {
@@ -135,8 +115,19 @@ func (f *royaltyForm) readEdits(gtx layout.Context) {
 	}
 }
 
-// inputs returns the visible paths without altering whitespace in filenames.
-func (f *royaltyForm) inputs() (paths inputPaths) {
+// ready reports whether every required workbook path has been entered. The processor verifies the files.
+func (f *royaltyForm) ready() bool {
+	for i := range f.fields {
+		if strings.TrimSpace(f.fields[i].path.Text()) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// inputs returns a snapshot of the workbook paths in processor order, preserving whitespace in filenames.
+func (f *royaltyForm) inputs() []string {
+	paths := make([]string, len(f.fields))
 	for i := range f.fields {
 		paths[i] = f.fields[i].path.Text()
 	}
@@ -176,10 +167,17 @@ func (f *royaltyForm) layout(gtx layout.Context, theme *material.Theme, busy, ca
 	})
 }
 
+// statusRow returns the scrollable row index immediately after the generate button.
+func (f *royaltyForm) statusRow() int {
+	return formFirstField + len(f.fields) + 1
+}
+
 // layoutFields draws the scrollable form and report result, returning their dimensions.
 // busy disables editing and actions, and canBrowse enables native file pickers when idle.
 func (f *royaltyForm) layoutFields(gtx layout.Context, theme *material.Theme, busy, canBrowse bool) layout.Dimensions {
-	return f.list.Layout(gtx, formStatusRow+1, func(gtx layout.Context, row int) layout.Dimensions {
+	statusRow := f.statusRow()
+	actionRow := statusRow - 1
+	return f.list.Layout(gtx, statusRow+1, func(gtx layout.Context, row int) layout.Dimensions {
 		switch row {
 		case formHeadingRow:
 			return layout.Inset{Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -193,12 +191,12 @@ func (f *royaltyForm) layoutFields(gtx layout.Context, theme *material.Theme, bu
 					layout.Rigid(material.Body2(theme, f.instructions).Layout),
 				)
 			})
-		case formActionRow:
-			if busy || !f.inputs().ready() {
+		case actionRow:
+			if busy || !f.ready() {
 				gtx = gtx.Disabled()
 			}
 			return layout.W.Layout(gtx, material.Button(theme, &f.generate, f.action).Layout)
-		case formStatusRow:
+		case statusRow:
 			return f.layoutStatus(gtx, theme, busy)
 		default:
 			if busy {

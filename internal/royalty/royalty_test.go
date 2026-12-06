@@ -17,13 +17,13 @@ import (
 
 const invoiceLabel = "Invoices Dated  2/1/2024  to  2/29/2024"
 
-// inputs holds paths to a generated roster, template, and Sage report in the test's temporary directory.
+// inputs holds paths to a generated template and Sage report in the test's temporary directory.
 type inputs struct {
-	roster, template, report string
+	template, report string
 }
 
-// generate runs the public processor with the fixture's three input paths.
-func (f inputs) generate() (string, error) { return royalty.Generate(f.roster, f.template, f.report) }
+// generate returns the result of processing the fixture's two workbooks.
+func (f inputs) generate() (string, error) { return royalty.Generate(f.template, f.report) }
 
 // output returns the expected path for the fixture's February 2024 royalty workbook.
 func (f inputs) output() string {
@@ -31,18 +31,16 @@ func (f inputs) output() string {
 }
 
 // workbookTest builds anonymous XLSX fixtures with optional mutations before they are saved to disk.
-func workbookTest(t *testing.T, roster string, customize func(template, report *excelize.File)) inputs {
+func workbookTest(t *testing.T, customize func(template, report *excelize.File)) inputs {
 	t.Helper()
 	dir := t.TempDir()
-	f := inputs{filepath.Join(dir, "artists.txt"), filepath.Join(dir, "input.xlsx"), filepath.Join(dir, "sage.xlsx")}
-	if err := os.WriteFile(f.roster, []byte(roster), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	f := inputs{filepath.Join(dir, "input.xlsx"), filepath.Join(dir, "sage.xlsx")}
 	// NewFile creates an in-memory workbook without consulting Excel or the local date.
 	template, report := excelize.NewFile(), excelize.NewFile()
 	defer template.Close()
 	defer report.Close()
-	if _, err := template.NewSheet("Artist"); err != nil {
+	// Rename the default tab rather than leaving a blank tab that would be treated as an artist.
+	if err := template.SetSheetName("Sheet1", "Artist"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := template.NewSheet("SUMMARY"); err != nil {
@@ -100,7 +98,7 @@ func setSageDetail(t *testing.T, report *excelize.File, row string, sku any, sal
 
 // TestGenerate matches net sales by SKU and totals only detail rows, regardless of export order.
 func TestGenerate(t *testing.T) {
-	f := workbookTest(t, "\ufeffArtist\r\n\r\n \t\r\n", func(template, report *excelize.File) {
+	f := workbookTest(t, func(template, report *excelize.File) {
 		// Give the earlier royalty row a later report match to catch any report cursor.
 		setSageDetail(t, report, "4", "001", 20)
 		setSageDetail(t, report, "5", " 42 ", 17.25)
@@ -188,7 +186,7 @@ func assertAmounts(t *testing.T, book *excelize.File, sheet, row, columns string
 
 // TestGenerateEmptyArtist verifies a zero footer immediately after the header when there are no SKUs.
 func TestGenerateEmptyArtist(t *testing.T) {
-	f := workbookTest(t, "Artist", func(template, _ *excelize.File) {
+	f := workbookTest(t, func(template, _ *excelize.File) {
 		for _, cell := range []string{"A5", "D5", "G5"} {
 			setCell(t, template, "Artist", cell, nil)
 		}
@@ -211,9 +209,10 @@ func TestGenerateEmptyArtist(t *testing.T) {
 	assertAmounts(t, book, "Artist", "5", "BCEFG", []float64{0, 0, 0, 0, 0})
 }
 
-// TestGenerateSummary verifies that artist titles match Summary rows regardless of case, whitespace, or roster order.
+// TestGenerateSummary verifies that all artist tabs are processed and their titles match
+// summary rows regardless of case, whitespace, or tab order.
 func TestGenerateSummary(t *testing.T) {
-	f := workbookTest(t, "Artist\nOther", func(template, report *excelize.File) {
+	f := workbookTest(t, func(template, report *excelize.File) {
 		if _, err := template.NewSheet("Other"); err != nil {
 			t.Fatal(err)
 		}
@@ -256,7 +255,7 @@ func TestGenerateSummary(t *testing.T) {
 
 // TestGenerateRollover verifies that the next month updates the same footer without counting it as detail.
 func TestGenerateRollover(t *testing.T) {
-	f := workbookTest(t, "Artist", func(template, _ *excelize.File) {
+	f := workbookTest(t, func(template, _ *excelize.File) {
 		// The blank row before the existing footer catches replacement at last SKU + 1 instead of in place.
 		setCell(t, template, "Artist", "A7", "TOTALS")
 		setCell(t, template, "Artist", "G7", 999)
@@ -299,7 +298,7 @@ func TestGenerateRollover(t *testing.T) {
 // TestGenerateNegativeSageSales checks that a negative report sale earns no royalty and leaves the balance intact.
 func TestGenerateNegativeSageSales(t *testing.T) {
 	const negativeSale = -2.50
-	f := workbookTest(t, "Artist", func(_, report *excelize.File) {
+	f := workbookTest(t, func(_, report *excelize.File) {
 		setCell(t, report, "Sheet1", "D4", negativeSale)
 	})
 	path, err := f.generate()
@@ -326,101 +325,109 @@ func TestGenerateNegativeSageSales(t *testing.T) {
 // TestGenerateInvalidInputs checks that validation rejects malformed workbooks instead of publishing a result.
 func TestGenerateInvalidInputs(t *testing.T) {
 	for _, tc := range []struct {
-		name, roster, want string
-		mutate             func(t *testing.T, template, report *excelize.File)
+		name, want string
+		mutate     func(t *testing.T, template, report *excelize.File)
 	}{
-		{"no artists", "\r\n \n", "contains no artist names", nil},
-		{"invalid roster UTF-8", "Artist\xff", "must be UTF-8", nil},
-		{"duplicate artist", "Artist\nArtist", "line 2: duplicate artist", nil},
-		{"missing artist sheet", "Not present", "worksheet \"Not present\" not found", nil},
-		{"missing artist title", "Artist", `"Artist"!A2: expected the artist's full name`, func(t *testing.T, a, _ *excelize.File) {
+		{"no artist sheets", "workbook has no artist worksheets", func(t *testing.T, a, _ *excelize.File) {
+			// DeleteSheet leaves only SUMMARY, so no artist detail can be generated.
+			if err := a.DeleteSheet("Artist"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"missing Summary sheet", `summary worksheet "SUMMARY" not found`, func(t *testing.T, a, _ *excelize.File) {
+			// DeleteSheet leaves the artist tab without a destination for its rollup.
+			if err := a.DeleteSheet("SUMMARY"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"missing artist title", `"Artist"!A2: expected the artist's full name`, func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "Artist", "A2", nil)
 		}},
-		{"duplicate artist title", "Artist\nOther", `"Other"!A2: duplicate artist name`, func(t *testing.T, a, _ *excelize.File) {
-			// NewSheet creates a second roster sheet with the same full name despite different casing.
+		{"duplicate artist title", `"Other"!A2: duplicate artist name`, func(t *testing.T, a, _ *excelize.File) {
+			// A second artist tab with the same full name cannot be matched to a unique Summary row.
 			if _, err := a.NewSheet("Other"); err != nil {
 				t.Fatal(err)
 			}
 			setCell(t, a, "Other", "A2", "Artist Display Name")
 		}},
-		{"missing Summary artist", "Artist", `"Artist"!A2: artist name is missing from SUMMARY column A`, func(t *testing.T, a, _ *excelize.File) {
+		{"missing Summary artist", `"Artist"!A2: artist name is missing from SUMMARY column A`, func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "SUMMARY", "A3", nil)
 		}},
-		{"unmatched Summary artist", "Artist", `"SUMMARY"!A3: artist name "Typo" does not match A2`, func(t *testing.T, a, _ *excelize.File) {
+		{"unmatched Summary artist", `"SUMMARY"!A3: artist name "Typo" does not match A2`, func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "SUMMARY", "A3", "Typo")
 		}},
-		{"duplicate Summary artist", "Artist", `"SUMMARY"!A4: duplicate artist name`, func(t *testing.T, a, _ *excelize.File) {
+		{"duplicate Summary artist", `"SUMMARY"!A4: duplicate artist name`, func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "SUMMARY", "A4", "ARTIST  DISPLAY NAME")
 			setCell(t, a, "SUMMARY", "A5", "TOTALS")
 		}},
-		{"duplicate artist footer", "Artist", `"Artist"!A7: duplicate TOTALS row`, func(t *testing.T, a, _ *excelize.File) {
+		{"duplicate artist footer", `"Artist"!A7: duplicate TOTALS row`, func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "Artist", "A6", "TOTALS")
 			setCell(t, a, "Artist", "A7", "TOTALS")
 		}},
-		{"occupied artist footer slot", "Artist", `"Artist"!C6: cannot add TOTALS row over existing content`, func(t *testing.T, a, _ *excelize.File) {
+		{"occupied artist footer slot", `"Artist"!C6: cannot add TOTALS row over existing content`, func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "Artist", "C6", "Keep this note")
 		}},
-		{"missing report sheet", "Artist", "worksheet \"Sheet1\" not found", func(t *testing.T, _, r *excelize.File) {
+		{"missing report sheet", "worksheet \"Sheet1\" not found", func(t *testing.T, _, r *excelize.File) {
 			if err := r.SetSheetName("Sheet1", "Other"); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"old Sage date location", "Artist", "\"Sheet1\"!B1: expected a text invoice period", func(t *testing.T, _, r *excelize.File) {
+		{"old Sage date location", "\"Sheet1\"!B1: expected a text invoice period", func(t *testing.T, _, r *excelize.File) {
 			setCell(t, r, "Sheet1", "B1", nil)
 			setCell(t, r, "Sheet1", "B4", invoiceLabel)
 		}},
-		{"invalid report date", "Artist", "\"Sheet1\"!B1: invoice dates", func(t *testing.T, _, r *excelize.File) {
+		{"invalid report date", "\"Sheet1\"!B1: invoice dates", func(t *testing.T, _, r *excelize.File) {
 			setCell(t, r, "Sheet1", "B1", "Invoices Dated 2/1/2023 to 2/29/2023")
 		}},
-		{"partial report period", "Artist", "\"Sheet1\"!B1: invoice dates", func(t *testing.T, _, r *excelize.File) {
+		{"partial report period", "\"Sheet1\"!B1: invoice dates", func(t *testing.T, _, r *excelize.File) {
 			setCell(t, r, "Sheet1", "B1", "Invoices Dated 2/2/2024 to 2/29/2024")
 		}},
-		{"cross-month report period", "Artist", "\"Sheet1\"!B1: invoice dates", func(t *testing.T, _, r *excelize.File) {
+		{"cross-month report period", "\"Sheet1\"!B1: invoice dates", func(t *testing.T, _, r *excelize.File) {
 			setCell(t, r, "Sheet1", "B1", "Invoices Dated 2/1/2024 to 3/1/2024")
 		}},
-		{"duplicate report SKU", "Artist", "\"Sheet1\"!B5: duplicate report SKU", func(t *testing.T, _, r *excelize.File) {
+		{"duplicate report SKU", "\"Sheet1\"!B5: duplicate report SKU", func(t *testing.T, _, r *excelize.File) {
 			setSageDetail(t, r, "5", 42, 1)
 		}},
-		{"duplicate SKU on one artist sheet", "Artist", "\"Artist\"!A6: duplicate royalty SKU", func(t *testing.T, a, _ *excelize.File) {
+		{"duplicate SKU on one artist sheet", "\"Artist\"!A6: duplicate royalty SKU", func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "Artist", "A6", "42")
 		}},
-		{"duplicate SKU across artists", "Artist\nOther", "\"Other\"!A5: duplicate royalty SKU", func(t *testing.T, a, _ *excelize.File) {
+		{"duplicate SKU across artists", "\"Other\"!A5: duplicate royalty SKU", func(t *testing.T, a, _ *excelize.File) {
 			if _, err := a.NewSheet("Other"); err != nil {
 				t.Fatal(err)
 			}
 			setCell(t, a, "Other", "A5", "42")
 		}},
-		{"merged detail cells", "Artist", "\"Artist\"!A5: royalty detail rows require unmerged cells", func(t *testing.T, a, _ *excelize.File) {
+		{"merged detail cells", "\"Artist\"!A5: royalty detail rows require unmerged cells", func(t *testing.T, a, _ *excelize.File) {
 			if err := a.MergeCell("Artist", "B5", "C5"); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"truncated detail row", "Artist", "\"Sheet1\"!D4: expected a finite number", func(t *testing.T, _, r *excelize.File) {
+		{"truncated detail row", "\"Sheet1\"!D4: expected a finite number", func(t *testing.T, _, r *excelize.File) {
 			for _, cell := range []string{"D4", "E4", "F4"} {
 				setCell(t, r, "Sheet1", cell, nil)
 			}
 		}},
-		{"negative sales stored as text", "Artist", "\"Sheet1\"!D4: expected a finite number", func(t *testing.T, _, r *excelize.File) {
+		{"negative sales stored as text", "\"Sheet1\"!D4: expected a finite number", func(t *testing.T, _, r *excelize.File) {
 			setCell(t, r, "Sheet1", "D4", "-2")
 		}},
-		{"blank balance", "Artist", "\"Artist\"!G5: expected a nonnegative number", func(t *testing.T, a, _ *excelize.File) {
+		{"blank balance", "\"Artist\"!G5: expected a nonnegative number", func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "Artist", "G5", nil)
 		}},
-		{"negative balance", "Artist", "\"Artist\"!G5: expected a nonnegative number", func(t *testing.T, a, _ *excelize.File) {
+		{"negative balance", "\"Artist\"!G5: expected a nonnegative number", func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "Artist", "G5", -1)
 		}},
-		{"rate stored as text", "Artist", "\"Artist\"!D5: expected a nonnegative number", func(t *testing.T, a, _ *excelize.File) {
+		{"rate stored as text", "\"Artist\"!D5: expected a nonnegative number", func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "Artist", "D5", "10")
 		}},
-		{"negative rate", "Artist", "\"Artist\"!D5: expected a nonnegative number", func(t *testing.T, a, _ *excelize.File) {
+		{"negative rate", "\"Artist\"!D5: expected a nonnegative number", func(t *testing.T, a, _ *excelize.File) {
 			setCell(t, a, "Artist", "D5", -10)
 		}},
-		{"formula rate", "Artist", "\"Artist\"!D5: expected a literal value", func(t *testing.T, a, _ *excelize.File) {
+		{"formula rate", "\"Artist\"!D5: expected a literal value", func(t *testing.T, a, _ *excelize.File) {
 			if err := a.SetCellFormula("Artist", "D5", "=5+5"); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"formula SKU without cached result", "Artist", "\"Sheet1\"!B4: expected a literal value", func(t *testing.T, _, r *excelize.File) {
+		{"formula SKU without cached result", "\"Sheet1\"!B4: expected a literal value", func(t *testing.T, _, r *excelize.File) {
 			setCell(t, r, "Sheet1", "B4", nil)
 			// SetCellFormula supplies an expression without a cached value to exercise literal SKU validation.
 			if err := r.SetCellFormula("Sheet1", "B4", "=40+2"); err != nil {
@@ -429,11 +436,7 @@ func TestGenerateInvalidInputs(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := workbookTest(t, tc.roster, func(a, r *excelize.File) {
-				if tc.mutate != nil {
-					tc.mutate(t, a, r)
-				}
-			})
+			f := workbookTest(t, func(a, r *excelize.File) { tc.mutate(t, a, r) })
 			path, err := f.generate()
 			if path != "" || err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("Generate for %s = %q, %v; want no path and an error containing %q", tc.name, path, err, tc.want)
@@ -447,7 +450,7 @@ func TestGenerateInvalidInputs(t *testing.T) {
 
 // TestGenerateExistingOutput verifies that an existing result is reported and its bytes are left alone.
 func TestGenerateExistingOutput(t *testing.T) {
-	f := workbookTest(t, "Artist", nil)
+	f := workbookTest(t, nil)
 	const existing = "already here"
 	if err := os.WriteFile(f.output(), []byte(existing), 0o600); err != nil {
 		t.Fatal(err)
@@ -460,8 +463,8 @@ func TestGenerateExistingOutput(t *testing.T) {
 		t.Errorf("existing output = %q; want %q", got, existing)
 	}
 	files, err := os.ReadDir(filepath.Dir(f.output()))
-	if err != nil || len(files) != 4 {
-		t.Errorf("fixture directory after collision contains %v, %v; want only three inputs and one output", files, err)
+	if err != nil || len(files) != 3 {
+		t.Errorf("fixture directory after collision contains %v, %v; want only two inputs and one output", files, err)
 	}
 }
 
