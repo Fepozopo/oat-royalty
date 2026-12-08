@@ -1,11 +1,9 @@
 package desktop
 
 import (
-	"image/color"
 	"strings"
 
 	"gioui.org/layout"
-	"gioui.org/op/paint"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 )
@@ -45,11 +43,16 @@ func (f *fileField) layout(gtx layout.Context, theme *material.Theme, canBrowse 
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						border := widget.Border{Color: color.NRGBA{R: 114, G: 114, B: 114, A: 255}, CornerRadius: 4, Width: 1}
+						fill, border := portalHighlight, portalBorder
+						if !gtx.Enabled() {
+							fill = theme.Bg
+						} else if gtx.Focused(&f.path) {
+							border = portalRed
+						}
 						// Gio displays the workbook hint only while the editor is empty.
 						editor := material.Editor(theme, &f.path, "."+workbookExtension+" file path")
-						return border.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.UniformInset(10).Layout(gtx, editor.Layout)
+						return portalSurface(gtx, fill, border, border, func(gtx layout.Context) layout.Dimensions {
+							return layout.UniformInset(7).Layout(gtx, editor.Layout)
 						})
 					}),
 					layout.Rigid(layout.Spacer{Width: 8}.Layout),
@@ -57,7 +60,7 @@ func (f *fileField) layout(gtx layout.Context, theme *material.Theme, canBrowse 
 						if !canBrowse {
 							gtx = gtx.Disabled()
 						}
-						return material.Button(theme, &f.browse, "Browse…").Layout(gtx)
+						return portalAction(theme, &f.browse, "Browse…")(gtx)
 					}),
 				)
 			}),
@@ -146,22 +149,29 @@ func (f *royaltyForm) browseClick(gtx layout.Context, canBrowse bool) *fileField
 	return nil
 }
 
-// layout draws the Back button above the scrollable form and returns the screen dimensions.
+// layout draws navigation above a square, scrollable form panel and returns their dimensions.
 // busy disables navigation and editing; canBrowse allows native file pickers when idle.
 func (f *royaltyForm) layout(gtx layout.Context, theme *material.Theme, busy, canBrowse bool) layout.Dimensions {
-	// Fill the full viewport so Gio's default surface color doesn't compete with the theme's text colors.
-	paint.Fill(gtx.Ops, theme.Bg)
-	return layout.UniformInset(24).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	gtx.Constraints.Min.X = 0
+	return layout.UniformInset(8).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		const formWidth = 640
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(formWidth))
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			// Keep navigation visible even when the fields or report status are scrolled.
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if busy {
 					gtx = gtx.Disabled()
 				}
-				return layout.Inset{Bottom: 12}.Layout(gtx, material.Button(theme, &f.back, "Back to reports").Layout)
+				return layout.Inset{Bottom: 8}.Layout(gtx, portalAction(theme, &f.back, "Back to reports"))
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return f.layoutFields(gtx, theme, busy, canBrowse)
+				// Fill the panel's width but don't stretch it vertically when all rows fit.
+				gtx.Constraints.Min.X, gtx.Constraints.Min.Y = gtx.Constraints.Max.X, 0
+				return portalSurface(gtx, theme.Bg, portalBorder, portalBorder, func(gtx layout.Context) layout.Dimensions {
+					return layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return f.layoutFields(gtx, theme, busy, canBrowse)
+					})
+				})
 			}),
 		)
 	})
@@ -181,7 +191,7 @@ func (f *royaltyForm) layoutFields(gtx layout.Context, theme *material.Theme, bu
 		switch row {
 		case formHeadingRow:
 			return layout.Inset{Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				title := material.H5(theme, f.heading)
+				title := portalHeading(theme, 18, f.heading)
 				if f.instructions == "" {
 					return title.Layout(gtx)
 				}
@@ -195,7 +205,7 @@ func (f *royaltyForm) layoutFields(gtx layout.Context, theme *material.Theme, bu
 			if busy || !f.ready() {
 				gtx = gtx.Disabled()
 			}
-			return layout.W.Layout(gtx, material.Button(theme, &f.generate, f.action).Layout)
+			return layout.W.Layout(gtx, portalAction(theme, &f.generate, f.action))
 		case statusRow:
 			return f.layoutStatus(gtx, theme, busy)
 		default:
@@ -234,9 +244,9 @@ func (f *royaltyForm) layoutStatus(gtx layout.Context, theme *material.Theme, bu
 					gtx = gtx.Disabled()
 				}
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Rigid(material.Button(theme, &f.open, "Open report").Layout),
+					layout.Rigid(portalAction(theme, &f.open, "Open report")),
 					layout.Rigid(layout.Spacer{Width: 8}.Layout),
-					layout.Rigid(material.Button(theme, &f.reveal, "Show in folder").Layout),
+					layout.Rigid(portalAction(theme, &f.reveal, "Show in folder")),
 				)
 			}),
 		)

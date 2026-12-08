@@ -9,7 +9,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
-	"gioui.org/widget/material"
 )
 
 // TestGenerateReportButton checks that monthly reports require two files, quarterly reports
@@ -97,7 +96,14 @@ func assertReportButton(t *testing.T, form *royaltyForm, busy bool, name string,
 		Source:      router.Source(),
 		Constraints: layout.Exact(image.Pt(680, 500)),
 	}
-	form.layout(gtx, material.NewTheme(), busy, true)
+	logo, err := loadPortalLogo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	theme := newPortalTheme()
+	layoutPortalWindow(gtx, theme, logo, func(gtx layout.Context) layout.Dimensions {
+		return form.layout(gtx, theme, busy, true)
+	})
 	// Gio keeps the visible label in the semantic tree but omits the interactive button when disabled.
 	router.Frame(&ops)
 	nodes := router.AppendSemantics(nil)

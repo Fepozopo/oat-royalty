@@ -3,12 +3,12 @@ package desktop
 
 import (
 	"context"
+	"fmt"
 
 	"gioui.org/app"
 	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/paint"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/Fepozopo/oat-royalty/internal/royalty"
@@ -22,8 +22,12 @@ type taskResult[T any] struct {
 }
 
 // Run handles report generation and saved-report actions, prompts for an installable update,
-// and returns any window error. Call it in a goroutine while app.Main runs on the main thread.
+// and returns any startup or window error. Call it in a goroutine while app.Main runs on the main thread.
 func Run() error {
+	logo, err := loadPortalLogo()
+	if err != nil {
+		return fmt.Errorf("load Oatmeal Studios logo: %w", err)
+	}
 	// Set Gio's title and dimensions before the first event creates the native window.
 	window := new(app.Window)
 	window.Option(app.Title("Oat Royalty"), app.Size(960, 800), app.MinSize(480, 400))
@@ -46,8 +50,7 @@ func Run() error {
 	var mode reportMode
 	var form *royaltyForm
 	var restarting bool
-	// Gio gives each window its own theme and text shaper for laying out widgets.
-	theme := material.NewTheme()
+	theme := newPortalTheme()
 
 	for {
 		switch event := window.Event().(type) {
@@ -151,10 +154,12 @@ func Run() error {
 			}
 
 			updates.layout(gtx, theme, func(gtx layout.Context) layout.Dimensions {
-				if form == nil {
-					return layoutReportChooser(gtx, theme, &monthlyButton, &quarterlyButton)
-				}
-				return form.layout(gtx, theme, pending != nil || work != nil || updates.release != nil, canBrowse)
+				return layoutPortalWindow(gtx, theme, logo, func(gtx layout.Context) layout.Dimensions {
+					if form == nil {
+						return layoutReportChooser(gtx, theme, &monthlyButton, &quarterlyButton)
+					}
+					return form.layout(gtx, theme, pending != nil || work != nil || updates.release != nil, canBrowse)
+				})
 			})
 			event.Frame(gtx.Ops)
 			if work != nil {
@@ -164,18 +169,28 @@ func Run() error {
 	}
 }
 
-// layoutReportChooser draws the monthly and quarterly buttons and returns the chooser's dimensions.
+// layoutReportChooser places the monthly and quarterly buttons in a portal menu and returns its dimensions.
 func layoutReportChooser(gtx layout.Context, theme *material.Theme, monthlyButton, quarterlyButton *widget.Clickable) layout.Dimensions {
-	// Match the forms' themed viewport so switching screens doesn't change the window background.
-	paint.Fill(gtx.Ops, theme.Bg)
-	return layout.UniformInset(24).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(material.H5(theme, "Choose a royalty report").Layout),
-			layout.Rigid(layout.Spacer{Height: 16}.Layout),
-			layout.Rigid(material.Button(theme, monthlyButton, "Generate monthly royalty").Layout),
-			layout.Rigid(layout.Spacer{Height: 12}.Layout),
-			layout.Rigid(material.Button(theme, quarterlyButton, "Generate quarterly").Layout),
-		)
+	return layout.NW.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(8).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			// Use a compact menu column like the portal's, without squeezing the longer report names.
+			const menuWidth = 248
+			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(menuWidth))
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return portalSurface(gtx, theme.Bg, portalBorder, portalBorder, func(gtx layout.Context) layout.Dimensions {
+				return layout.UniformInset(4).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Center.Layout(gtx, portalHeading(theme, 14, "ROYALTY REPORTS").Layout)
+						}),
+						layout.Rigid(layout.Spacer{Height: 4}.Layout),
+						layout.Rigid(portalAction(theme, monthlyButton, "Generate monthly royalty")),
+						layout.Rigid(layout.Spacer{Height: 3}.Layout),
+						layout.Rigid(portalAction(theme, quarterlyButton, "Generate quarterly")),
+					)
+				})
+			})
+		})
 	})
 }
 

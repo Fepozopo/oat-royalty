@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"image"
 	"image/color"
 
 	"gioui.org/io/event"
@@ -54,8 +53,8 @@ func (p *updatePrompt) poll(gtx layout.Context, startInstall func(update.Release
 	return false
 }
 
-// layout draws the current screen and, when a release is offered, places a
-// centered modal above it. It returns the dimensions of the window content.
+// layout draws the current screen and, when a release is offered, overlays a
+// centered portal panel. It returns the dimensions of the window content.
 func (p *updatePrompt) layout(gtx layout.Context, theme *material.Theme, screen layout.Widget) layout.Dimensions {
 	if p.release == nil {
 		return screen(gtx)
@@ -68,13 +67,8 @@ func (p *updatePrompt) layout(gtx layout.Context, theme *material.Theme, screen 
 	return layout.UniformInset(24).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(400))
-			// Gio measures the dialog content before drawing its rounded surface behind it.
-			return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				size := gtx.Constraints.Min
-				paint.FillShape(gtx.Ops, theme.Bg, clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(8)).Op(gtx.Ops))
-				return layout.Dimensions{Size: size}
-			}, func(gtx layout.Context) layout.Dimensions {
-				return layout.UniformInset(24).Layout(gtx, p.content(theme))
+			return portalSurface(gtx, theme.Bg, portalBorder, portalBorder, func(gtx layout.Context) layout.Dimensions {
+				return layout.UniformInset(16).Layout(gtx, p.content(theme))
 			})
 		})
 	})
@@ -84,7 +78,7 @@ func (p *updatePrompt) layout(gtx layout.Context, theme *material.Theme, screen 
 func (p *updatePrompt) content(theme *material.Theme) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(material.H6(theme, "Update available").Layout),
+			layout.Rigid(portalHeading(theme, 18, "Update available").Layout),
 			layout.Rigid(layout.Spacer{Height: 12}.Layout),
 			layout.Rigid(material.Body1(theme, "Oat Royalty "+p.release.Version+" is available. You’re running "+update.Version()+". The app will restart after installing.").Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -99,9 +93,9 @@ func (p *updatePrompt) content(theme *material.Theme) layout.Widget {
 					gtx = gtx.Disabled()
 				}
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Rigid(material.Button(theme, &p.dismiss, "Not now").Layout),
+					layout.Rigid(portalAction(theme, &p.dismiss, "Not now")),
 					layout.Rigid(layout.Spacer{Width: 8}.Layout),
-					layout.Rigid(material.Button(theme, &p.install, "Download and install").Layout),
+					layout.Rigid(portalAction(theme, &p.install, "Download and install")),
 				)
 			}),
 		)

@@ -10,15 +10,15 @@ import (
 	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/Fepozopo/oat-royalty/internal/update"
 )
 
-// TestUpdatePrompt verifies which update options users see and whether an action starts installation.
+// TestUpdatePrompt verifies which actions users can take with or without an update modal.
 func TestUpdatePrompt(t *testing.T) {
 	const offeredVersion = "123.45.67"
 	for _, tc := range []struct {
@@ -55,7 +55,11 @@ func TestUpdatePrompt(t *testing.T) {
 				Constraints: layout.Exact(image.Pt(480, 400)),
 			}
 			var installs []string
-			theme := material.NewTheme()
+			logo, err := loadPortalLogo()
+			if err != nil {
+				t.Fatal(err)
+			}
+			theme := newPortalTheme()
 			var monthly, quarterly widget.Clickable
 			// Run one UI frame and read rendered labels and bounds via Gio's accessibility tree.
 			frame := func() []input.SemanticNode {
@@ -67,7 +71,9 @@ func TestUpdatePrompt(t *testing.T) {
 					t.Fatal("requested restart before installation completed; want no restart")
 				}
 				prompt.layout(gtx, theme, func(gtx layout.Context) layout.Dimensions {
-					return layoutReportChooser(gtx, theme, &monthly, &quarterly)
+					return layoutPortalWindow(gtx, theme, logo, func(gtx layout.Context) layout.Dimensions {
+						return layoutReportChooser(gtx, theme, &monthly, &quarterly)
+					})
 				})
 				router.Frame(&ops)
 				return router.AppendSemantics(nil)
@@ -103,6 +109,20 @@ func TestUpdatePrompt(t *testing.T) {
 			var labels []string
 			for _, node := range nodes {
 				labels = append(labels, node.Desc.Label)
+			}
+			for _, text := range []string{"Generate monthly royalty", "Generate quarterly"} {
+				i := slices.IndexFunc(nodes, func(node input.SemanticNode) bool { return node.Desc.Label == text })
+				if i < 0 {
+					t.Errorf("report choice %q is missing", text)
+					continue
+				}
+				parentID := nodes[i].ParentID
+				active := slices.ContainsFunc(nodes, func(node input.SemanticNode) bool {
+					return node.ID == parentID && node.Desc.Class == semantic.Button && node.Desc.Gestures&input.ClickGesture != 0 && !node.Desc.Disabled
+				})
+				if want := !tc.wantVisible; active != want {
+					t.Errorf("report choice %q active = %t; want %t", text, active, want)
+				}
 			}
 			for _, text := range []string{"Update available", "Not now", "Download and install"} {
 				if visible := slices.Contains(labels, text); visible != tc.wantVisible {
